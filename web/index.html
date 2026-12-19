@@ -1,0 +1,1423 @@
+<!DOCTYPE html>
+<html lang="km" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>KhmerVoice AI Suite — Meeting & Live Subtitles</title>
+  <link rel="icon" type="image/x-icon" href="favicon.ico" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <meta name="theme-color" content="#0f172a" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Kantumruy Pro"', 'Inter', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      font-family: 'Kantumruy Pro', 'Inter', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    .floating-overlay {
+      touch-action: none;
+      user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col selection:bg-indigo-500/30">
+
+  <!-- Top Navigation Bar -->
+  <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <img src="logo.png" alt="KhmerVoice AI" class="w-9 h-9 rounded-xl shadow-lg shadow-indigo-500/20 object-cover" />
+        <div>
+          <h1 class="font-bold text-base sm:text-lg leading-tight tracking-tight">KhmerVoice AI</h1>
+          <div class="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span id="engineStatusDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span id="engineStatusText">Online (Gemini)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode Tabs -->
+      <div class="hidden md:flex bg-slate-800/80 p-1 rounded-xl border border-slate-700/50">
+        <button onclick="switchTab('live')" id="tab-live" class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition bg-indigo-600 text-white">
+          ថតផ្ទាល់ (Live 4-5h)
+        </button>
+        <button onclick="switchTab('upload')" id="tab-upload" class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition text-slate-300 hover:text-white">
+          Upload សំឡេងវែង
+        </button>
+        <button onclick="toggleFloatingSubtitles()" class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition text-cyan-300 hover:bg-slate-700/60 flex items-center gap-1.5">
+          <i data-lucide="subtitles" class="w-4 h-4"></i>
+          Live Subtitles
+        </button>
+      </div>
+
+      <!-- Right Actions -->
+      <div class="flex items-center gap-1.5">
+        <button onclick="openModal('packsModal')" title="Offline Language Packs" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+          <i data-lucide="download-cloud" class="w-5 h-5"></i>
+        </button>
+        <button onclick="openModal('historyModal')" title="Meeting History" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+          <i data-lucide="history" class="w-5 h-5"></i>
+        </button>
+        <button onclick="openModal('settingsModal')" title="Settings" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+          <i data-lucide="settings" class="w-5 h-5"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Tab Bar -->
+    <div class="flex md:hidden mt-3 bg-slate-800/80 p-1 rounded-xl border border-slate-700/50 gap-1">
+      <button onclick="switchTab('live')" id="mtab-live" class="flex-1 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 text-white">ថតផ្ទាល់</button>
+      <button onclick="switchTab('upload')" id="mtab-upload" class="flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-300">Upload សំឡេង</button>
+      <button onclick="toggleFloatingSubtitles()" class="flex-1 py-1.5 rounded-lg text-xs font-medium text-cyan-300">Subtitles</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- Left Column: Controls, Stats & Timeline -->
+    <section class="lg:col-span-5 flex flex-col gap-4">
+
+      <!-- LIVE RECORDING PANEL -->
+      <div id="panel-live" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center gap-2">
+            <span id="vadBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700">
+              <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+              រង់ចាំចាប់ផ្តើម
+            </span>
+          </div>
+          <span id="wakeLockBadge" class="hidden text-[11px] text-amber-400 flex items-center gap-1">
+            <i data-lucide="sun" class="w-3.5 h-3.5"></i> Screen Awake
+          </span>
+        </div>
+
+        <!-- Timer & Clock -->
+        <div class="text-center my-3">
+          <div id="sessionTimer" class="text-4xl sm:text-5xl font-bold tracking-wider font-mono text-white">00:00:00</div>
+          <div class="text-xs text-slate-400 mt-1 flex items-center justify-center gap-3">
+            <span>ម៉ោងពិត៖ <strong id="realClock" class="text-slate-200">--:--:--</strong></span>
+            <span>•</span>
+            <span>កង់សំឡេង៖ <strong id="chunkCounter" class="text-indigo-400">0</strong></span>
+          </div>
+        </div>
+
+        <!-- Live Audio Waveform Canvas -->
+        <div class="bg-slate-950 rounded-xl p-2 border border-slate-800/80 mb-4">
+          <canvas id="waveformCanvas" class="w-full h-16 block"></canvas>
+        </div>
+
+        <!-- Main Recording Controls -->
+        <div class="grid grid-cols-3 gap-2">
+          <button id="btnStart" onclick="startRecording()" class="col-span-3 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 transition">
+            <i data-lucide="mic" class="w-5 h-5"></i>
+            ចាប់ផ្តើមអង្គប្រជុំ (Start)
+          </button>
+
+          <button id="btnPause" onclick="togglePause()" class="hidden col-span-2 py-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-semibold flex items-center justify-center gap-2 transition">
+            <i data-lucide="pause" class="w-5 h-5"></i>
+            <span id="btnPauseText">សម្រាក (Pause)</span>
+          </button>
+
+          <button id="btnStop" onclick="stopRecording()" class="hidden col-span-1 py-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold flex items-center justify-center gap-2 transition">
+            <i data-lucide="square" class="w-4 h-4 fill-current"></i>
+            បញ្ចប់
+          </button>
+        </div>
+
+        <div class="mt-3 flex items-center justify-between text-xs text-slate-400 pt-3 border-t border-slate-800/80">
+          <span>ភាសា៖ <strong id="activeLangLabel" class="text-slate-200">ខ្មែរ + អង់គ្លេស + ចិន</strong></span>
+          <button onclick="runDemoMeeting()" class="text-indigo-400 hover:text-indigo-300 underline">សាកល្បងទិន្នន័យគំរូ (Demo)</button>
+        </div>
+      </div>
+
+      <!-- UPLOAD LONG AUDIO PANEL -->
+      <div id="panel-upload" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+        <h2 class="font-semibold text-base mb-1 flex items-center gap-2">
+          <i data-lucide="file-audio" class="w-5 h-5 text-indigo-400"></i>
+          Upload ឯកសារសំឡេងវែង (4-5+ ម៉ោង)
+        </h2>
+        <p class="text-xs text-slate-400 mb-4">ប្រព័ន្ធនឹងកាត់ជាកង់ៗ (Auto-Chunking) ស្កេន VAD កាត់ចោលភាពស្ងាត់ និងបែងចែកអ្នកនិយាយស្វ័យប្រវត្តិ។</p>
+
+        <div class="mb-3">
+          <label class="block text-xs text-slate-400 mb-1">ម៉ោងចាប់ផ្តើមអង្គប្រជុំពិត (Real Start Time)</label>
+          <input type="time" id="uploadStartTime" value="08:00" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <label for="audioFileInput" class="flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-indigo-500 rounded-2xl p-6 cursor-pointer bg-slate-950/50 transition">
+          <i data-lucide="upload-cloud" class="w-10 h-10 text-indigo-400 mb-2"></i>
+          <span class="text-sm font-medium text-slate-200">ចុចជ្រើសរើស ឬអូសឯកសារសំឡេងដាក់ទីនេះ</span>
+          <span class="text-xs text-slate-500 mt-1">MP3, M4A, WAV, OGG, WEBM (រហូតដល់ 500MB+)</span>
+          <input type="file" id="audioFileInput" accept="audio/*" class="hidden" onchange="handleAudioUpload(event)" />
+        </label>
+
+        <div id="uploadProgressBox" class="hidden mt-4 bg-slate-950 rounded-xl p-3 border border-slate-800">
+          <div class="flex justify-between text-xs mb-1.5">
+            <span id="uploadStatusText" class="text-indigo-300 font-medium">កំពុងកាត់កង់សំឡេង...</span>
+            <span id="uploadPercent" class="text-slate-300 font-mono">0%</span>
+          </div>
+          <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+            <div id="uploadBar" class="bg-indigo-500 h-full w-0 transition-all duration-300"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SESSION STATISTICS & VISUAL TIMELINE -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-semibold text-sm flex items-center gap-2">
+            <i data-lucide="bar-chart-3" class="w-4 h-4 text-cyan-400"></i>
+            ស្ថិតិ និង Timeline អង្គប្រជុំ
+          </h3>
+          <label class="inline-flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+            <input type="checkbox" id="toggleSilence" checked onchange="renderTranscript()" class="rounded bg-slate-800 border-slate-600 text-indigo-500 focus:ring-0" />
+            បង្ហាញពេលស្ងាត់
+          </label>
+        </div>
+
+        <div class="mb-4">
+          <div id="visualTimelineBar" class="w-full h-7 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden flex">
+            <div class="w-full h-full flex items-center justify-center text-[11px] text-slate-600">មិនទាន់មានទិន្នន័យ Timeline</div>
+          </div>
+          <div class="flex items-center justify-between text-[10px] text-slate-500 mt-1.5">
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-indigo-500"></span> និយាយ</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-slate-600"></span> ស្ងាត់ (Silence)</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-amber-500"></span> សម្រាក (Pause)</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[11px] text-slate-400">រយៈពេលសរុប</div>
+            <div id="statTotal" class="text-sm font-bold font-mono text-white mt-0.5">00:00</div>
+          </div>
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[11px] text-emerald-400">ម៉ោងនិយាយ</div>
+            <div id="statSpeech" class="text-sm font-bold font-mono text-emerald-300 mt-0.5">00:00</div>
+          </div>
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[11px] text-amber-400">ស្ងាត់/សម្រាក</div>
+            <div id="statSilent" class="text-sm font-bold font-mono text-amber-300 mt-0.5">00:00</div>
+          </div>
+        </div>
+
+        <div id="speakerBreakdown" class="mt-3 flex flex-wrap gap-1.5"></div>
+      </div>
+
+    </section>
+
+    <!-- Right Column: Live Transcript & Meeting Minutes -->
+    <section class="lg:col-span-7 flex flex-col gap-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl flex flex-col h-[620px] lg:h-[720px]">
+        <div class="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h2 class="font-semibold text-base">អត្ថបទអង្គប្រជុំ (Transcript)</h2>
+            <span id="segmentCountBadge" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">0 ឃ្លា</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="generateMinutes()" class="px-3 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 hover:opacity-90 text-white text-xs font-medium flex items-center gap-1.5 transition">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              សង្ខេបកំណត់ហេតុ
+            </button>
+            <button onclick="exportWord()" title="Export Word (.doc)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1 transition">
+              <i data-lucide="file-text" class="w-3.5 h-3.5 text-blue-400"></i> Word
+            </button>
+            <button onclick="copyAllText()" title="Copy" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+              <i data-lucide="copy" class="w-4 h-4"></i>
+            </button>
+            <button onclick="clearSession()" title="New Session" class="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/50 text-slate-400 hover:text-rose-300 transition">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div id="transcriptFeed" class="flex-1 overflow-y-auto p-4 space-y-3">
+          <div class="h-full flex flex-col items-center justify-center text-slate-500 text-center px-6">
+            <i data-lucide="message-square-text" class="w-12 h-12 mb-3 opacity-30"></i>
+            <p class="text-sm font-medium text-slate-400">មិនទាន់មានអត្ថបទនៅឡើយទេ</p>
+            <p class="text-xs mt-1 max-w-sm">ចុច <strong>ចាប់ផ្តើមអង្គប្រជុំ</strong> ដើម្បីថតផ្ទាល់, <strong>Upload សំឡេង</strong> ឬចុច <strong>Demo</strong> ដើម្បីមើលគំរូការបែងចែកបុគ្គលទី ១ / ទី ២ និង Timeline។</p>
+          </div>
+        </div>
+
+        <!-- Meeting Minutes Drawer -->
+        <div id="minutesBox" class="hidden border-t border-slate-800 bg-slate-950/90 p-4 max-h-72 overflow-y-auto">
+          <div class="flex items-center justify-between mb-2 gap-2">
+            <h3 class="text-sm font-semibold text-cyan-400 flex items-center gap-1.5">
+              <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+              កំណត់ហេតុអង្គប្រជុំសង្ខេប (AI Minutes)
+            </h3>
+            <div class="flex items-center gap-2">
+              <button onclick="handleSendTelegram()" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium flex items-center gap-1 transition">
+                <i data-lucide="send" class="w-3 h-3"></i> Telegram
+              </button>
+              <button onclick="document.getElementById('minutesBox').classList.add('hidden')" class="text-slate-400 hover:text-white">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+          <div id="minutesContent" class="text-xs sm:text-sm text-slate-300 whitespace-pre-wrap leading-relaxed"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FLOATING LIVE SUBTITLES OVERLAY -->
+  <div id="floatingSubtitles" class="hidden fixed top-20 left-4 right-4 sm:left-auto sm:right-6 sm:w-[420px] z-50 rounded-2xl bg-black/75 backdrop-blur-md border border-white/15 shadow-2xl floating-overlay">
+    <div id="floatingHeader" class="flex items-center justify-between px-3 py-2 border-b border-white/10 cursor-move">
+      <div class="flex items-center gap-2">
+        <select id="subSrcLang" onchange="syncSubLangPair()" class="bg-white/10 text-white text-xs rounded-full px-2 py-1 border border-white/10 focus:outline-none">
+          <option value="zh" class="bg-slate-900" selected>ZH</option>
+          <option value="km" class="bg-slate-900">KM</option>
+          <option value="en" class="bg-slate-900">EN</option>
+          <option value="ja" class="bg-slate-900">JA</option>
+          <option value="ko" class="bg-slate-900">KO</option>
+          <option value="th" class="bg-slate-900">TH</option>
+          <option value="vi" class="bg-slate-900">VI</option>
+          <option value="lo" class="bg-slate-900">LO</option>
+          <option value="my" class="bg-slate-900">MY</option>
+          <option value="id" class="bg-slate-900">ID</option>
+          <option value="ms" class="bg-slate-900">MS</option>
+          <option value="tl" class="bg-slate-900">TL</option>
+        </select>
+        <button type="button" onclick="swapSubLangs()" title="Swap languages" class="px-1.5 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs">⇄</button>
+        <select id="subTgtLang" onchange="syncSubLangPair()" class="bg-white/10 text-white text-xs rounded-full px-2 py-1 border border-white/10 focus:outline-none">
+          <option value="km" class="bg-slate-900" selected>ខ្មែរ</option>
+          <option value="en" class="bg-slate-900">EN</option>
+          <option value="zh" class="bg-slate-900">ZH</option>
+          <option value="ja" class="bg-slate-900">JA</option>
+          <option value="ko" class="bg-slate-900">KO</option>
+          <option value="th" class="bg-slate-900">TH</option>
+          <option value="vi" class="bg-slate-900">VI</option>
+          <option value="lo" class="bg-slate-900">LO</option>
+          <option value="my" class="bg-slate-900">MY</option>
+          <option value="id" class="bg-slate-900">ID</option>
+          <option value="ms" class="bg-slate-900">MS</option>
+          <option value="tl" class="bg-slate-900">TL</option>
+        </select>
+        <button id="subMicBtn" onclick="toggleSubtitleListen()" class="p-1.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white transition" title="Listen">
+          <i data-lucide="mic" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+      <div class="flex items-center gap-1">
+        <button onclick="cycleSubSize()" class="px-2 py-1 rounded-full bg-white/10 text-[10px] text-slate-200 hover:bg-white/20">Aa</button>
+        <button onclick="cycleSubOpacity()" class="p-1.5 rounded-full bg-white/10 text-slate-200 hover:bg-white/20" title="Opacity">
+          <i data-lucide="contrast" class="w-3.5 h-3.5"></i>
+        </button>
+        <button onclick="toggleFloatingSubtitles()" class="p-1.5 rounded-full bg-white/10 text-slate-200 hover:bg-rose-500/80">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+    <div id="subTextContainer" class="p-3.5 space-y-1.5 text-sm">
+      <div id="subOriginal" class="text-slate-300 text-xs">正在聆听音频... (Listening to audio...)</div>
+      <div id="subTranslated" class="text-white font-medium leading-relaxed">កំពុងរង់ចាំសំឡេងដើម្បីបកប្រែជាភាសាខ្មែរ...</div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-bold text-base flex items-center gap-2"><i data-lucide="settings" class="w-5 h-5 text-indigo-400"></i> ការកំណត់ប្រព័ន្ធ (Settings)</h3>
+        <button onclick="closeModal('settingsModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+
+      <div class="space-y-4 text-sm">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">ម៉ាស៊ីនដំណើរការ (Processing Mode)</label>
+          <select id="settingEngine" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white">
+            <option value="gemini">Mode A: Online Cloud (Gemini API — ច្បាស់បំផុត)</option>
+            <option value="local">Mode B: PC Local Server (FastAPI + Faster-Whisper)</option>
+            <option value="browser">Mode C: On-Device Browser (Offline/Web Speech)</option>
+          </select>
+        </div>
+
+        <div id="geminiKeyGroup">
+          <label class="block text-xs text-slate-400 mb-1">Gemini API Key</label>
+          <input type="password" id="settingApiKey" placeholder="AIzaSy..." onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+        </div>
+
+        <div id="localUrlGroup" class="hidden">
+          <label class="block text-xs text-slate-400 mb-1">PC Local Server URL (LAN / Localhost)</label>
+          <div class="flex gap-2">
+            <input type="text" id="settingLocalUrl" value="http://localhost:8000" onchange="saveSettings()" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <button type="button" onclick="testLocalServer()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 border border-slate-700 whitespace-nowrap">Test Connection (តេស្តការភ្ជាប់)</button>
+          </div>
+          <div id="localServerStatus" class="text-[11px] text-slate-500 mt-1"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">ភាសាអង្គប្រជុំ</label>
+            <select id="settingLang" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white">
+              <option value="mixed">ខ្មែរ + អង់គ្លេស + ចិន (Mixed)</option>
+              <option value="km">ភាសាខ្មែរ (Khmer)</option>
+              <option value="en">English</option>
+              <option value="zh">中文 (Chinese)</option>
+              <option value="ja">日本語 (Japanese)</option>
+              <option value="ko">한국어 (Korean)</option>
+              <option value="th">ไทย (Thai)</option>
+              <option value="vi">Tiếng Việt (Vietnamese)</option>
+              <option value="lo">ລາວ (Lao)</option>
+              <option value="my">မြန်မာ (Burmese)</option>
+              <option value="id">Bahasa Indonesia</option>
+              <option value="ms">Bahasa Melayu (Malay)</option>
+              <option value="tl">Tagalog / Filipino</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">រយៈពេលកាត់កង់ (Chunk)</label>
+            <select id="settingChunkSec" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white">
+              <option value="60">1 នាទី</option>
+              <option value="120" selected>2 នាទី (ណែនាំ)</option>
+              <option value="180">3 នាទី</option>
+              <option value="300">5 នាទី</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">កម្រិត VAD ចាប់សំឡេងមនុស្ស (Sensitivity)</label>
+          <input type="range" id="settingVadThreshold" min="5" max="40" value="15" onchange="saveSettings()" class="w-full accent-indigo-500" />
+          <div class="flex justify-between text-[10px] text-slate-500"><span>ងាយចាប់ (Low)</span><span>មធ្យម</span><span>តឹងរ៉ឹង (High)</span></div>
+        </div>
+
+        <!-- Telegram Auto-Send Settings -->
+        <div class="pt-3 border-t border-slate-800 space-y-2.5">
+          <div class="text-xs font-semibold text-sky-400 flex items-center gap-1.5">
+            <i data-lucide="send" class="w-3.5 h-3.5"></i> Telegram Auto-Send (ផ្ញើកំណត់ហេតុស្វ័យប្រវត្តិ)
+          </div>
+          <input type="password" id="tgBotToken" placeholder="Telegram Bot Token (123456:ABC...)" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+          <div class="grid grid-cols-2 gap-2">
+            <input type="text" id="tgChatId" placeholder="Chat ID (-100...)" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            <input type="number" id="tgThreadId" placeholder="Topic ID (Optional)" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+          </div>
+        </div>
+      </div>
+
+      <button onclick="closeModal('settingsModal')" class="w-full mt-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-sm">រក្សាទុក & បិទ</button>
+    </div>
+  </div>
+
+  <!-- OFFLINE LANGUAGE PACKS MODAL -->
+  <div id="packsModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-5 shadow-2xl">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-bold text-base flex items-center gap-2"><i data-lucide="download-cloud" class="w-5 h-5 text-cyan-400"></i> កញ្ចប់ភាសា Offline (Language Packs)</h3>
+        <button onclick="closeModal('packsModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <p class="text-xs text-slate-400 mb-3">ទាញយកម៉ូដែលទុកក្នុងម៉ាស៊ីនសម្រាប់ប្រើប្រាស់ Offline (គាំទ្រពេញលេញលើ Android App និង WebGPU)។</p>
+      <button type="button" id="btnDownloadAllPacks" onclick="downloadAllPacks()" class="w-full mb-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:opacity-90 text-white text-xs font-semibold transition">
+        Download All Offline Packs (ដោនឡូដគ្រប់ភាសាទាំងអស់)
+      </button>
+      <div id="packsOverallBarWrap" class="hidden mb-3">
+        <div class="flex justify-between text-[11px] text-slate-400 mb-1"><span id="packsOverallLabel">Downloading...</span><span id="packsOverallPct">0%</span></div>
+        <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="packsOverallBar" class="h-full bg-cyan-500 w-0 transition-all duration-200"></div></div>
+      </div>
+      <div id="packsList" class="space-y-2.5 max-h-72 overflow-y-auto pr-1"></div>
+    </div>
+  </div>
+
+  <!-- HISTORY MODAL -->
+  <div id="historyModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-5 shadow-2xl max-h-[80vh] flex flex-col">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-bold text-base flex items-center gap-2"><i data-lucide="history" class="w-5 h-5 text-indigo-400"></i> ប្រវត្តិអង្គប្រជុំ (Saved Sessions)</h3>
+        <button onclick="closeModal('historyModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="historyList" class="flex-1 overflow-y-auto space-y-2 text-sm"></div>
+    </div>
+  </div>
+
+  <script>
+    const SPEAKER_COLORS = {
+      'SPEAKER_1': { bg: 'bg-indigo-500/20', border: 'border-indigo-500/40', text: 'text-indigo-300', bar: 'bg-indigo-500' },
+      'SPEAKER_2': { bg: 'bg-emerald-500/20', border: 'border-emerald-500/40', text: 'text-emerald-300', bar: 'bg-emerald-500' },
+      'SPEAKER_3': { bg: 'bg-purple-500/20', border: 'border-purple-500/40', text: 'text-purple-300', bar: 'bg-purple-500' },
+      'SPEAKER_4': { bg: 'bg-cyan-500/20', border: 'border-cyan-500/40', text: 'text-cyan-300', bar: 'bg-cyan-500' },
+    };
+
+    let state = {
+      isRecording: false,
+      isPaused: false,
+      sessionId: 'session_' + Date.now(),
+      startTimeMs: null,
+      elapsedSec: 0,
+      pauseStartSec: null,
+      silenceStartSec: null,
+      chunkCount: 0,
+      events: [],
+      speakerNames: {
+        'SPEAKER_1': 'បុគ្គលទី ១',
+        'SPEAKER_2': 'បុគ្គលទី ២',
+        'SPEAKER_3': 'បុគ្គលទី ៣',
+        'SPEAKER_4': 'បុគ្គលទី ៤',
+      },
+      settings: {
+        engine: 'gemini',
+        apiKey: '',
+        localUrl: 'http://localhost:8000',
+        lang: 'mixed',
+        chunkSec: 120,
+        vadThreshold: 15,
+        tgBotToken: '',
+        tgChatId: '',
+        tgThreadId: ''
+      }
+    };
+
+    let mediaStream = null, mediaRecorder = null, audioContext = null, analyser = null;
+    let wakeLock = null, timerInterval = null, chunkTimer = null, animFrame = null;
+    let currentChunks = [], speechRecognition = null;
+
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      loadSettings();
+      renderPacks();
+      loadHistoryList();
+      setInterval(() => {
+        document.getElementById('realClock').textContent = new Date().toLocaleTimeString('en-GB');
+      }, 1000);
+      initDraggableOverlay();
+    });
+
+    function saveSettings() {
+      state.settings.engine = document.getElementById('settingEngine').value;
+      state.settings.apiKey = document.getElementById('settingApiKey').value.trim();
+      state.settings.localUrl = document.getElementById('settingLocalUrl').value.trim();
+      state.settings.lang = document.getElementById('settingLang').value;
+      state.settings.chunkSec = parseInt(document.getElementById('settingChunkSec').value);
+      state.settings.vadThreshold = parseInt(document.getElementById('settingVadThreshold').value);
+      state.settings.tgBotToken = document.getElementById('tgBotToken').value.trim();
+      state.settings.tgChatId = document.getElementById('tgChatId').value.trim();
+      state.settings.tgThreadId = document.getElementById('tgThreadId').value.trim();
+      localStorage.setItem('khmervoice_settings', JSON.stringify(state.settings));
+      updateEngineUI();
+    }
+
+    function loadSettings() {
+      const saved = localStorage.getItem('khmervoice_settings');
+      if (saved) state.settings = { ...state.settings, ...JSON.parse(saved) };
+      document.getElementById('settingEngine').value = state.settings.engine;
+      document.getElementById('settingApiKey').value = state.settings.apiKey;
+      document.getElementById('settingLocalUrl').value = state.settings.localUrl;
+      document.getElementById('settingLang').value = state.settings.lang;
+      document.getElementById('settingChunkSec').value = state.settings.chunkSec;
+      document.getElementById('settingVadThreshold').value = state.settings.vadThreshold;
+      document.getElementById('tgBotToken').value = state.settings.tgBotToken || '';
+      document.getElementById('tgChatId').value = state.settings.tgChatId || '';
+      document.getElementById('tgThreadId').value = state.settings.tgThreadId || '';
+      updateEngineUI();
+    }
+
+    function updateEngineUI() {
+      const eng = state.settings.engine;
+      document.getElementById('geminiKeyGroup').classList.toggle('hidden', eng !== 'gemini');
+      document.getElementById('localUrlGroup').classList.toggle('hidden', eng !== 'local');
+      const labels = { gemini: 'Online (Gemini)', local: 'PC Local Server', browser: 'On-Device Offline' };
+      document.getElementById('engineStatusText').textContent = labels[eng];
+      const langLabels = {
+        mixed: 'ខ្មែរ + អង់គ្លេស + ចិន',
+        km: 'ភាសាខ្មែរ (Khmer)',
+        en: 'English',
+        zh: '中文 (Chinese)',
+        ja: '日本語 (Japanese)',
+        ko: '한국어 (Korean)',
+        th: 'ไทย (Thai)',
+        vi: 'Tiếng Việt (Vietnamese)',
+        lo: 'ລາວ (Lao)',
+        my: 'မြန်မာ (Burmese)',
+        id: 'Bahasa Indonesia',
+        ms: 'Bahasa Melayu',
+        tl: 'Tagalog / Filipino'
+      };
+      document.getElementById('activeLangLabel').textContent = langLabels[state.settings.lang] || state.settings.lang;
+    }
+
+    async function testLocalServer() {
+      const url = (document.getElementById('settingLocalUrl').value || 'http://localhost:8000').replace(/\/$/, '');
+      const statusEl = document.getElementById('localServerStatus');
+      statusEl.textContent = 'Testing connection...';
+      statusEl.className = 'text-[11px] text-slate-400 mt-1';
+      try {
+        const res = await fetch(`${url}/health`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        statusEl.textContent = `Connected: ${data.service || 'OK'} (${data.model || 'whisper'})`;
+        statusEl.className = 'text-[11px] text-emerald-400 mt-1';
+      } catch (err) {
+        statusEl.textContent = `Cannot reach ${url} — check server.py`;
+        statusEl.className = 'text-[11px] text-rose-400 mt-1';
+      }
+    }
+
+    function saveSessionToStorage() {
+      const sessions = JSON.parse(localStorage.getItem('khmervoice_sessions') || '[]');
+      const idx = sessions.findIndex(s => s.id === state.sessionId);
+      const record = {
+        id: state.sessionId,
+        date: new Date().toLocaleString(),
+        duration: formatDuration(state.elapsedSec),
+        events: state.events,
+        speakerNames: state.speakerNames
+      };
+      if (idx >= 0) sessions[idx] = record; else sessions.unshift(record);
+      localStorage.setItem('khmervoice_sessions', JSON.stringify(sessions.slice(0, 20)));
+      loadHistoryList();
+      syncSessionToSupabase(record).catch(() => {});
+    }
+
+    async function syncSessionToSupabase(record) {
+      const cfg = window.KHMER_CONFIG || {};
+      const sbUrl = (cfg.supabaseUrl || state.settings.supabaseUrl || '').replace(/\/$/, '');
+      const sbKey = cfg.supabaseAnonKey || state.settings.supabaseAnonKey || '';
+      if (!sbUrl || !sbKey || sbUrl.includes('<PASTE_') || sbKey.includes('<PASTE_') || !navigator.onLine) return;
+      const transcriptText = (record.events || [])
+        .filter(e => e.type === 'SPEECH')
+        .map(e => `[${e.realStart}] ${record.speakerNames?.[e.speakerId] || e.speakerId}: ${e.text}`)
+        .join('\n');
+      const minutesText = document.getElementById('minutesContent')?.textContent || '';
+      await fetch(`${sbUrl}/rest/v1/meetings`, {
+        method: 'POST',
+        headers: {
+          apikey: sbKey,
+          Authorization: `Bearer ${sbKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({
+          id: record.id,
+          title: `Meeting ${record.date}`,
+          duration_sec: state.elapsedSec || 0,
+          speakers_json: record.speakerNames || {},
+          timeline_json: record.events || [],
+          transcript_text: transcriptText,
+          minutes_text: minutesText
+        })
+      });
+    }
+
+    function loadHistoryList() {
+      const sessions = JSON.parse(localStorage.getItem('khmervoice_sessions') || '[]');
+      const el = document.getElementById('historyList');
+      if (!sessions.length) {
+        el.innerHTML = '<p class="text-slate-500 text-center py-6">មិនទាន់មានប្រវត្តិរក្សាទុកទេ</p>';
+        return;
+      }
+      el.innerHTML = sessions.map(s => `
+        <div onclick="restoreSession('${s.id}')" class="p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500 cursor-pointer transition">
+          <div class="flex justify-between items-center">
+            <span class="font-medium text-slate-200">${s.date}</span>
+            <span class="text-xs font-mono text-indigo-400">${s.duration}</span>
+          </div>
+          <div class="text-xs text-slate-500 mt-1">${s.events.length} ព្រឹត្តិការណ៍</div>
+        </div>
+      `).join('');
+    }
+
+    function restoreSession(id) {
+      const parsed = JSON.parse(localStorage.getItem('khmervoice_sessions') || '[]');
+      const sessions = Array.isArray(parsed) ? parsed : [];
+      const found = sessions.find(s => s.id === id);
+      if (!found) return;
+      state.sessionId = found.id;
+      // Backward-compatible event normalization
+      state.events = (found.events || []).map(ev => ({
+        language: ev.language || 'mixed',
+        ...ev
+      }));
+      state.speakerNames = { ...state.speakerNames, ...(found.speakerNames || {}) };
+      renderTranscript();
+      closeModal('historyModal');
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await navigator.wakeLock.request('screen');
+          document.getElementById('wakeLockBadge').classList.remove('hidden');
+        }
+      } catch (e) { console.warn('WakeLock unavailable', e); }
+    }
+
+    async function startRecording() {
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        alert('មិនអាចបើកមីក្រូហ្វូនបានទេ! សូមអនុញ្ញាត Microphone Permission ឬប្រើ HTTPS។');
+        return;
+      }
+
+      state.isRecording = true;
+      state.isPaused = false;
+      state.startTimeMs = Date.now();
+      state.elapsedSec = 0;
+      state.chunkCount = 0;
+      state.silenceStartSec = null;
+
+      await requestWakeLock();
+      setupVADAndWaveform(mediaStream);
+      startChunkRecorder();
+
+      document.getElementById('btnStart').classList.add('hidden');
+      document.getElementById('btnPause').classList.remove('hidden');
+      document.getElementById('btnStop').classList.remove('hidden');
+
+      timerInterval = setInterval(() => {
+        if (!state.isPaused) {
+          state.elapsedSec++;
+          document.getElementById('sessionTimer').textContent = formatDuration(state.elapsedSec);
+        }
+      }, 1000);
+
+      if (state.settings.engine === 'browser') startBrowserSpeech();
+    }
+
+    function startChunkRecorder() {
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
+
+      mediaRecorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
+      currentChunks = [];
+      const chunkStartSec = state.elapsedSec;
+
+      mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) currentChunks.push(e.data); };
+
+      mediaRecorder.onstop = async () => {
+        if (currentChunks.length > 0) {
+          const blob = new Blob(currentChunks, { type: mimeType || 'audio/webm' });
+          state.chunkCount++;
+          document.getElementById('chunkCounter').textContent = state.chunkCount;
+          await processAudioChunk(blob, chunkStartSec, state.elapsedSec);
+        }
+        if (state.isRecording && !state.isPaused) startChunkRecorder();
+      };
+
+      mediaRecorder.start();
+      clearTimeout(chunkTimer);
+      chunkTimer = setTimeout(() => {
+        if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+      }, state.settings.chunkSec * 1000);
+    }
+
+    function togglePause() {
+      if (!state.isRecording) return;
+      if (!state.isPaused) {
+        state.isPaused = true;
+        state.pauseStartSec = state.elapsedSec;
+        clearTimeout(chunkTimer);
+        if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+        document.getElementById('btnPauseText').textContent = 'បន្ត (Resume)';
+        setVadBadge('paused');
+      } else {
+        const pauseEnd = state.elapsedSec + 1;
+        addEvent({
+          type: 'PAUSE',
+          startSec: state.pauseStartSec,
+          endSec: pauseEnd,
+          realStart: formatClockFromOffset(state.pauseStartSec),
+          realEnd: formatClockFromOffset(pauseEnd),
+          text: 'សម្រាកអង្គប្រជុំ (Manual Pause)'
+        });
+        state.isPaused = false;
+        document.getElementById('btnPauseText').textContent = 'សម្រាក (Pause)';
+        startChunkRecorder();
+      }
+    }
+
+    function stopRecording() {
+      state.isRecording = false;
+      state.isPaused = false;
+      clearInterval(timerInterval);
+      clearTimeout(chunkTimer);
+      cancelAnimationFrame(animFrame);
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+      if (wakeLock) { wakeLock.release(); wakeLock = null; }
+      if (speechRecognition) { speechRecognition.stop(); speechRecognition = null; }
+
+      document.getElementById('btnStart').classList.remove('hidden');
+      document.getElementById('btnPause').classList.add('hidden');
+      document.getElementById('btnStop').classList.add('hidden');
+      document.getElementById('wakeLockBadge').classList.add('hidden');
+      setVadBadge('idle');
+      saveSessionToStorage();
+    }
+
+    function setupVADAndWaveform(stream) {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioContext.createMediaStreamSource(stream);
+      analyser = audioContext.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      const canvas = document.getElementById('waveformCanvas');
+      const ctx = canvas.getContext('2d');
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+      function draw() {
+        if (!state.isRecording) return;
+        animFrame = requestAnimationFrame(draw);
+        analyser.getByteFrequencyData(dataArray);
+
+        let sum = 0;
+        for (let i = 2; i < 40; i++) sum += dataArray[i];
+        const avg = sum / 38;
+
+        if (!state.isPaused) {
+          const isSpeaking = avg > state.settings.vadThreshold;
+          setVadBadge(isSpeaking ? 'speaking' : 'silent');
+
+          if (!isSpeaking) {
+            if (state.silenceStartSec === null) state.silenceStartSec = state.elapsedSec;
+          } else if (state.silenceStartSec !== null) {
+            const silentDur = state.elapsedSec - state.silenceStartSec;
+            if (silentDur >= 15) {
+              addEvent({
+                type: 'SILENCE',
+                startSec: state.silenceStartSec,
+                endSec: state.elapsedSec,
+                realStart: formatClockFromOffset(state.silenceStartSec),
+                realEnd: formatClockFromOffset(state.elapsedSec),
+                text: `ស្ងាត់ (VAD មិនឃើញសំឡេងនិយាយ)`
+              });
+            }
+            state.silenceStartSec = null;
+          }
+        }
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const barWidth = (canvas.width / 48);
+        for (let i = 0; i < 48; i++) {
+          const h = ((dataArray[i] || 0) / 255) * canvas.height;
+          ctx.fillStyle = avg > state.settings.vadThreshold ? '#6366f1' : '#334155';
+          ctx.fillRect(i * barWidth, canvas.height - h, barWidth - 2, h);
+        }
+      }
+      draw();
+    }
+
+    function setVadBadge(mode) {
+      const el = document.getElementById('vadBadge');
+      const map = {
+        speaking: ['bg-emerald-500/20 text-emerald-300 border-emerald-500/40', '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> កំពុងមានមនុស្សនិយាយ'],
+        silent: ['bg-slate-800 text-slate-400 border-slate-700', '<span class="w-2 h-2 rounded-full bg-slate-500"></span> ស្ងាត់ (Silent)'],
+        paused: ['bg-amber-500/20 text-amber-300 border-amber-500/40', '<span class="w-2 h-2 rounded-full bg-amber-400"></span> កំពុងសម្រាក (Paused)'],
+        idle: ['bg-slate-800 text-slate-400 border-slate-700', '<span class="w-2 h-2 rounded-full bg-slate-500"></span> រង់ចាំចាប់ផ្តើម']
+      };
+      el.className = `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${map[mode][0]}`;
+      el.innerHTML = map[mode][1];
+    }
+
+    async function processAudioChunk(blob, startSec, endSec) {
+      const eng = state.settings.engine;
+      if (eng === 'gemini') {
+        if (!state.settings.apiKey) {
+          addEvent({
+            type: 'SPEECH', startSec, endSec,
+            realStart: formatClockFromOffset(startSec), realEnd: formatClockFromOffset(endSec),
+            speakerId: 'SPEAKER_1',
+            text: '[សូមបញ្ចូល Gemini API Key ក្នុង Settings ដើម្បីបំប្លែងសំឡេងពិត ឬប្តូរទៅ Mode C (On-Device)]'
+          });
+          return;
+        }
+        try {
+          const base64 = await blobToBase64(blob);
+          const prevContext = state.events.filter(e => e.type === 'SPEECH').slice(-3).map(e => `${e.speakerId}: ${e.text}`).join('\n');
+          const langHint = state.settings.lang === 'mixed'
+            ? 'Primary: Khmer, also naturally preserve English, Chinese, Japanese, Korean, Thai, Vietnamese, Lao, Burmese, Indonesian, Malay, Tagalog/Filipino'
+            : `Primary language code: ${state.settings.lang} (preserve mixed terms naturally)`;
+          const prompt = `Transcribe this meeting audio accurately (${langHint}). Separate speakers as SPEAKER_1, SPEAKER_2, etc. Previous context:\n${prevContext}\nReturn ONLY valid JSON: {"segments":[{"start_offset_sec":0,"end_offset_sec":10,"speaker_id":"SPEAKER_1","language":"${state.settings.lang}","text":"..."}]}`;
+
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${state.settings.apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: blob.type || 'audio/webm', data: base64 } }] }],
+              generationConfig: { responseMimeType: 'application/json' }
+            })
+          });
+          const data = await res.json();
+          const parsed = JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+          (parsed.segments || []).forEach(seg => {
+            addEvent({
+              type: 'SPEECH',
+              startSec: startSec + (seg.start_offset_sec || 0),
+              endSec: startSec + (seg.end_offset_sec || (endSec - startSec)),
+              realStart: formatClockFromOffset(startSec + (seg.start_offset_sec || 0)),
+              realEnd: formatClockFromOffset(startSec + (seg.end_offset_sec || (endSec - startSec))),
+              speakerId: seg.speaker_id || 'SPEAKER_1',
+              language: seg.language || state.settings.lang,
+              text: seg.text
+            });
+          });
+        } catch (err) { console.error('Gemini API Error:', err); }
+      } else if (eng === 'local') {
+        try {
+          const form = new FormData();
+          form.append('file', blob, blob.name || 'chunk.webm');
+          form.append('language', state.settings.lang);
+          const baseUrl = (state.settings.localUrl || 'http://localhost:8000').replace(/\/$/, '');
+          const res = await fetch(`${baseUrl}/transcribe`, { method: 'POST', body: form });
+          if (!res.ok) {
+            let detail = res.statusText;
+            try { const errJson = await res.json(); detail = errJson.detail || detail; } catch (_) {}
+            throw new Error(`HTTP ${res.status}: ${detail}`);
+          }
+          const parsed = await res.json();
+          const segs = parsed.segments || [];
+          segs.forEach(seg => {
+            addEvent({
+              type: 'SPEECH',
+              startSec: startSec + (seg.start_offset_sec || 0),
+              endSec: startSec + (seg.end_offset_sec || 10),
+              realStart: formatClockFromOffset(startSec + (seg.start_offset_sec || 0)),
+              realEnd: formatClockFromOffset(startSec + (seg.end_offset_sec || 10)),
+              speakerId: seg.speaker_id || 'SPEAKER_1',
+              language: seg.language || state.settings.lang,
+              text: seg.text
+            });
+          });
+          return segs.length;
+        } catch (err) {
+          console.error('Mode B Local Server Error:', err);
+          const statusEl = document.getElementById('uploadStatusText');
+          if (statusEl) statusEl.textContent = `❌ Mode B Error: ${err.message}`;
+          throw err;
+        }
+      } else if (eng === 'browser') {
+        // Real offline file transcription via Web Worker (@huggingface/transformers)
+        const segs = await transcribeBlobOfflineWasm(blob);
+        segs.forEach(seg => {
+          addEvent({
+            type: 'SPEECH',
+            startSec: startSec + (seg.start_offset_sec || 0),
+            endSec: startSec + (seg.end_offset_sec || 5),
+            realStart: formatClockFromOffset(startSec + (seg.start_offset_sec || 0)),
+            realEnd: formatClockFromOffset(startSec + (seg.end_offset_sec || 5)),
+            speakerId: seg.speaker_id || 'SPEAKER_1',
+            language: seg.language || state.settings.lang,
+            text: seg.text
+          });
+        });
+        return segs.length;
+      }
+      return 0;
+    }
+
+    let _whisperWorker = null;
+    async function decodeBlobTo16kMonoPCM(blob) {
+      const arrayBuf = await blob.arrayBuffer();
+      const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      try {
+        const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+        if (audioBuf.sampleRate === 16000 && audioBuf.numberOfChannels === 1) {
+          return audioBuf.getChannelData(0).slice();
+        }
+        const targetLength = Math.max(1, Math.ceil(audioBuf.duration * 16000));
+        const offline = new OfflineAudioContext(1, targetLength, 16000);
+        const src = offline.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(offline.destination);
+        src.start(0);
+        const rendered = await offline.startRendering();
+        return rendered.getChannelData(0).slice();
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+
+    async function transcribeBlobOfflineWasm(blob) {
+      const statusEl = document.getElementById('uploadStatusText');
+      if (statusEl) statusEl.textContent = 'កំពុងបំប្លែងសំឡេងទៅ 16kHz PCM (Offline)...';
+      const pcm = await decodeBlobTo16kMonoPCM(blob);
+      if (!_whisperWorker) {
+        _whisperWorker = new Worker('whisper-worker.js', { type: 'module' });
+      }
+      const reqId = 'w_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      return new Promise((resolve, reject) => {
+        const onMsg = (e) => {
+          const msg = e.data || {};
+          if (msg.id !== reqId) return;
+          if (msg.type === 'progress' && statusEl) {
+            statusEl.textContent = `កំពុងទាញយកម៉ូដែល Offline (${msg.progress}%)...`;
+          } else if (msg.type === 'status' && statusEl) {
+            statusEl.textContent = msg.message;
+          } else if (msg.type === 'done') {
+            _whisperWorker.removeEventListener('message', onMsg);
+            resolve(msg.segments || []);
+          } else if (msg.type === 'error') {
+            _whisperWorker.removeEventListener('message', onMsg);
+            reject(new Error(msg.error || 'Offline transcription failed'));
+          }
+        };
+        _whisperWorker.addEventListener('message', onMsg);
+        _whisperWorker.postMessage({
+          id: reqId,
+          type: 'transcribe',
+          audio: pcm,
+          language: state.settings.lang,
+          modelId: 'Xenova/whisper-tiny'
+        });
+      });
+    }
+
+    function startBrowserSpeech() {
+      const bcp47Map = {
+        mixed: 'km-KH', km: 'km-KH', en: 'en-US', zh: 'zh-CN', ja: 'ja-JP', ko: 'ko-KR',
+        th: 'th-TH', vi: 'vi-VN', lo: 'lo-LA', my: 'my-MM', id: 'id-ID', ms: 'ms-MY', tl: 'fil-PH'
+      };
+      const langTag = bcp47Map[state.settings.lang] || 'km-KH';
+      window.onNativeSpeechPartial = (txt) => {
+        const sub = document.getElementById('subOriginal');
+        if (sub && txt) sub.textContent = txt;
+      };
+      window.onNativeSpeechResult = (txt) => {
+        if (!txt || !txt.trim()) return;
+        addEvent({
+          type: 'SPEECH',
+          startSec: Math.max(0, state.elapsedSec - 4),
+          endSec: state.elapsedSec,
+          realStart: formatClockFromOffset(Math.max(0, state.elapsedSec - 4)),
+          realEnd: formatClockFromOffset(state.elapsedSec),
+          speakerId: 'SPEAKER_1',
+          language: state.settings.lang,
+          text: txt.trim()
+        });
+      };
+      if (window.AndroidBridge && window.AndroidBridge.startNativeLiveSpeech) {
+        try { window.AndroidBridge.startNativeLiveSpeech(langTag); return; } catch (_) {}
+      }
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return;
+      speechRecognition = new SR();
+      speechRecognition.continuous = true;
+      speechRecognition.interimResults = false;
+      speechRecognition.lang = langTag;
+      speechRecognition.onresult = (e) => {
+        const text = e.results[e.results.length - 1][0].transcript;
+        window.onNativeSpeechResult(text);
+      };
+      speechRecognition.start();
+    }
+
+    async function handleAudioUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const box = document.getElementById('uploadProgressBox');
+      const bar = document.getElementById('uploadBar');
+      const status = document.getElementById('uploadStatusText');
+      const pct = document.getElementById('uploadPercent');
+      box.classList.remove('hidden');
+
+      const chunkSize = 2 * 1024 * 1024;
+      const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize));
+      const [hh, mm] = (document.getElementById('uploadStartTime').value || '08:00').split(':').map(Number);
+      const baseDate = new Date();
+      baseDate.setHours(hh, mm, 0, 0);
+      state.startTimeMs = baseDate.getTime();
+
+      const fileKey = `${file.name}_${file.size}_${file.lastModified}`;
+      let savedUpload = null;
+      try {
+        savedUpload = JSON.parse(localStorage.getItem('khmervoice_upload_state') || 'null');
+      } catch (_) {}
+      let startIndex = 0;
+      if (savedUpload && savedUpload.fileKey === fileKey && savedUpload.lastCompletedChunk < totalChunks - 1) {
+        if (confirm(`រកឃើញការផ្ទុកឡើងដែលមិនទាន់ចប់ (${savedUpload.lastCompletedChunk + 1}/${totalChunks})។ តើអ្នកចង់បន្តពីចំណុចនោះទេ?`)) {
+          startIndex = savedUpload.lastCompletedChunk + 1;
+        }
+      }
+
+      let totalNewSegments = 0;
+      let hadError = null;
+      for (let i = startIndex; i < totalChunks; i++) {
+        const chunkBlob = file.slice(i * chunkSize, Math.min(file.size, (i + 1) * chunkSize), file.type);
+        chunkBlob.name = file.name;
+        status.textContent = `កំពុងបំប្លែងកង់ទី ${i + 1} / ${totalChunks}...`;
+        const percent = Math.round(((i + 1) / totalChunks) * 100);
+        bar.style.width = percent + '%';
+        pct.textContent = percent + '%';
+
+        const offsetSec = i * state.settings.chunkSec;
+        try {
+          const count = await processAudioChunk(chunkBlob, offsetSec, offsetSec + state.settings.chunkSec);
+          if (typeof count === 'number') totalNewSegments += count;
+          state.elapsedSec = offsetSec + state.settings.chunkSec;
+          localStorage.setItem('khmervoice_upload_state', JSON.stringify({ fileKey, lastCompletedChunk: i, totalChunks }));
+        } catch (err) {
+          hadError = err;
+          status.textContent = `❌ បរាជ័យនៅកង់ទី ${i + 1}: ${err.message}`;
+          bar.className = 'bg-rose-500 h-full transition-all duration-300';
+          break;
+        }
+      }
+      if (!hadError) {
+        localStorage.removeItem('khmervoice_upload_state');
+        if (totalNewSegments === 0) {
+          status.textContent = '⚠️ មិនមានអត្ថបទត្រូវបានរកឃើញទេ (សំឡេងស្ងាត់ ឬម៉ូដែល/Server មិនបានបញ្ជូន Segments)។';
+          bar.className = 'bg-amber-500 h-full transition-all duration-300';
+        } else {
+          status.textContent = `បំប្លែងឯកសារសំឡេងរួចរាល់ ១០០%! (${totalNewSegments} ឃ្លា)`;
+          bar.className = 'bg-emerald-500 h-full transition-all duration-300';
+        }
+      }
+      saveSessionToStorage();
+    }
+
+    function addEvent(ev) {
+      ev.id = ev.id || ('ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      ev.language = ev.language || state.settings.lang || 'mixed';
+      state.events.push(ev);
+      if (ev.type === 'SPEECH' && window.AndroidBridge && window.AndroidBridge.updateOverlayText) {
+        try { window.AndroidBridge.updateOverlayText(`[${ev.realStart}] ${state.speakerNames[ev.speakerId] || ev.speakerId}`, ev.text); } catch (_) {}
+      }
+      renderTranscript();
+      saveSessionToStorage();
+    }
+
+    function renderTranscript() {
+      const feed = document.getElementById('transcriptFeed');
+      const showSilence = document.getElementById('toggleSilence').checked;
+      const filtered = state.events.filter(e => showSilence || e.type !== 'SILENCE');
+      document.getElementById('segmentCountBadge').textContent = `${state.events.filter(e => e.type === 'SPEECH').length} ឃ្លា`;
+
+      if (!filtered.length) {
+        feed.innerHTML = `<div class="h-full flex flex-col items-center justify-center text-slate-500 text-center px-6"><i data-lucide="message-square-text" class="w-12 h-12 mb-3 opacity-30"></i><p class="text-sm font-medium text-slate-400">មិនទាន់មានអត្ថបទនៅឡើយទេ</p></div>`;
+        lucide.createIcons();
+        updateStatsAndTimeline();
+        return;
+      }
+
+      feed.innerHTML = filtered.map(ev => {
+        const dur = formatShortDuration(Math.max(1, ev.endSec - ev.startSec));
+        if (ev.type === 'SILENCE') {
+          return `<div id="${ev.id}" class="flex items-center justify-center gap-2 py-1.5 px-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-500"><span>🔇 ស្ងាត់ (${dur})</span><span>•</span><span class="font-mono">${ev.realStart} - ${ev.realEnd}</span><span class="font-mono text-[10px]">[${formatDuration(ev.startSec)}]</span></div>`;
+        }
+        if (ev.type === 'PAUSE') {
+          return `<div id="${ev.id}" class="flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 font-medium"><span>⏸️ សម្រាកអង្គប្រជុំ (${dur})</span><span>•</span><span class="font-mono">${ev.realStart} - ${ev.realEnd}</span></div>`;
+        }
+        const c = SPEAKER_COLORS[ev.speakerId] || SPEAKER_COLORS['SPEAKER_1'];
+        const spName = state.speakerNames[ev.speakerId] || ev.speakerId;
+        return `
+          <div id="${ev.id}" class="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800/90 hover:border-slate-700 transition">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <button onclick="renameSpeaker('${ev.speakerId}')" title="ចុចដើម្បីប្តូរឈ្មោះ" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.border} ${c.text} border hover:opacity-80 transition">
+                <span>${spName}</span><i data-lucide="pencil" class="w-2.5 h-2.5 opacity-70"></i>
+              </button>
+              <div class="text-[11px] font-mono text-slate-400">${ev.realStart} - ${ev.realEnd} <span class="text-slate-600">[${formatDuration(ev.startSec)}]</span></div>
+            </div>
+            <p class="text-sm text-slate-200 leading-relaxed">${ev.text}</p>
+          </div>`;
+      }).join('');
+
+      lucide.createIcons();
+      feed.scrollTop = feed.scrollHeight;
+      updateStatsAndTimeline();
+    }
+
+    function updateStatsAndTimeline() {
+      let totalSpeech = 0, totalSilent = 0;
+      const perSpeaker = {};
+      state.events.forEach(ev => {
+        const d = Math.max(1, ev.endSec - ev.startSec);
+        if (ev.type === 'SPEECH') { totalSpeech += d; perSpeaker[ev.speakerId] = (perSpeaker[ev.speakerId] || 0) + d; }
+        else totalSilent += d;
+      });
+      const total = totalSpeech + totalSilent;
+      document.getElementById('statTotal').textContent = formatShortDuration(total);
+      document.getElementById('statSpeech').textContent = formatShortDuration(totalSpeech);
+      document.getElementById('statSilent').textContent = formatShortDuration(totalSilent);
+
+      document.getElementById('speakerBreakdown').innerHTML = Object.entries(perSpeaker).map(([id, sec]) => {
+        const c = SPEAKER_COLORS[id] || SPEAKER_COLORS['SPEAKER_1'];
+        return `<span class="text-[11px] px-2 py-0.5 rounded-md ${c.bg} ${c.text} border ${c.border}">${state.speakerNames[id] || id}: ${formatShortDuration(sec)}</span>`;
+      }).join('');
+
+      const bar = document.getElementById('visualTimelineBar');
+      if (!total) {
+        bar.innerHTML = '<div class="w-full h-full flex items-center justify-center text-[11px] text-slate-600">មិនទាន់មានទិន្នន័យ Timeline</div>';
+        return;
+      }
+      bar.innerHTML = state.events.map(ev => {
+        const pct = (Math.max(1, ev.endSec - ev.startSec) / total) * 100;
+        const bg = ev.type === 'PAUSE' ? 'bg-amber-500' : (ev.type === 'SPEECH' ? (SPEAKER_COLORS[ev.speakerId] || SPEAKER_COLORS['SPEAKER_1']).bar : 'bg-slate-600');
+        return `<div onclick="document.getElementById('${ev.id}')?.scrollIntoView({behavior:'smooth',block:'center'})" style="width:${pct}%" title="${ev.realStart} - ${ev.realEnd}" class="${bg} h-full cursor-pointer hover:opacity-80 border-r border-slate-950/30"></div>`;
+      }).join('');
+    }
+
+    function renameSpeaker(speakerId) {
+      const current = state.speakerNames[speakerId] || speakerId;
+      const next = prompt(`ប្តូរឈ្មោះសម្រាប់ ${current}៖`, current);
+      if (next && next.trim()) {
+        state.speakerNames[speakerId] = next.trim();
+        renderTranscript();
+        saveSessionToStorage();
+      }
+    }
+
+    async function generateMinutes() {
+      const speeches = state.events.filter(e => e.type === 'SPEECH');
+      if (!speeches.length) return alert('មិនទាន់មានអត្ថបទដើម្បីសង្ខេបទេ!');
+      const box = document.getElementById('minutesBox');
+      const content = document.getElementById('minutesContent');
+      box.classList.remove('hidden');
+      content.textContent = 'កំពុងវិភាគ និងសង្ខេបកំណត់ហេតុអង្គប្រជុំ...';
+
+      const fullText = speeches.map(e => `[${e.realStart}] ${state.speakerNames[e.speakerId] || e.speakerId}: ${e.text}`).join('\n');
+      if (state.settings.engine === 'gemini' && state.settings.apiKey) {
+        try {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${state.settings.apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `សូមសង្ខេបអត្ថបទអង្គប្រជុំខាងក្រោមជា "កំណត់ហេតុអង្គប្រជុំ" ជាភាសាខ្មែរ ដែលមាន៖ ១. ប្រធានបទសំខាន់ៗ ២. ខ្លឹមសារពិភាក្សា ៣. សេចក្តីសម្រេច ៤. ភារកិច្ចបន្ត៖\n\n${fullText}` }] }]
+            })
+          });
+          const data = await res.json();
+          content.textContent = data.candidates?.[0]?.content?.parts?.[0]?.text || 'មិនអាចសង្ខេបបានទេ។';
+          return;
+        } catch (e) { console.error(e); }
+      }
+      content.textContent = `📌 កំណត់ហេតុអង្គប្រជុំសង្ខេប (Auto-Compiled)\n• ចំនួនឃ្លាសរុប៖ ${speeches.length} ឃ្លា\n• អ្នកចូលរួមនិយាយ៖ ${[...new Set(speeches.map(s => state.speakerNames[s.speakerId]))].join(', ')}\n\n(សូមបញ្ចូល Gemini API Key ក្នុង Settings ដើម្បីឱ្យ AI សង្ខេបខ្លឹមសារស៊ីជម្រៅស្វ័យប្រវត្តិ)`;
+    }
+
+    async function handleSendTelegram() {
+      const minutesText = document.getElementById('minutesContent').textContent.trim();
+      if (!minutesText) return alert('សូមចុច "សង្ខេបកំណត់ហេតុ" ជាមុនសិន!');
+      const { tgBotToken, tgChatId, tgThreadId } = state.settings;
+      if (!tgBotToken || !tgChatId) {
+        openModal('settingsModal');
+        return alert('សូមបញ្ចូល Telegram Bot Token និង Chat ID ក្នុង Settings ជាមុនសិន។');
+      }
+      try {
+        const MAX_LEN = 3800;
+        const header = `📋 *កំណត់ហេតុអង្គប្រជុំ (KhmerVoice AI)*\n🕒 ${new Date().toLocaleString('km-KH')}\n${'─'.repeat(20)}\n\n`;
+        const fullMessage = header + minutesText;
+        const chunks = [];
+        for (let i = 0; i < fullMessage.length; i += MAX_LEN) chunks.push(fullMessage.slice(i, i + MAX_LEN));
+
+        for (let idx = 0; idx < chunks.length; idx++) {
+          const payload = {
+            chat_id: tgChatId,
+            text: chunks.length > 1 ? `[${idx + 1}/${chunks.length}]\n${chunks[idx]}` : chunks[idx],
+            parse_mode: 'Markdown'
+          };
+          if (tgThreadId) payload.message_thread_id = Number(tgThreadId);
+          const res = await fetch(`https://api.telegram.org/bot${tgBotToken}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) {
+            const err = await res.json();
+            throw new Error(err.description || res.statusText);
+          }
+        }
+        alert('✅ បានផ្ញើកំណត់ហេតុទៅ Telegram រួចរាល់!');
+      } catch (e) {
+        alert('❌ Telegram Error: ' + e.message);
+      }
+    }
+
+    function exportWord() {
+      if (!state.events.length) return alert('មិនមានទិន្នន័យសម្រាប់ Export ទេ!');
+      const rows = state.events.map(ev => {
+        const label = ev.type === 'SPEECH' ? (state.speakerNames[ev.speakerId] || ev.speakerId) : (ev.type === 'PAUSE' ? '⏸️ សម្រាក' : '🔇 ស្ងាត់');
+        return `<p><strong>[${ev.realStart} - ${ev.realEnd}] ${label}:</strong> ${ev.text}</p>`;
+      }).join('');
+      const html = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word'><head><meta charset='utf-8'><title>Meeting Transcript</title></head><body style="font-family:'Kantumruy Pro',Arial,sans-serif;"><h2>កំណត់ត្រាអង្គប្រជុំ (KhmerVoice AI)</h2>${rows}</body></html>`;
+      const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Meeting_Transcript_${new Date().toISOString().slice(0,10)}.doc`;
+      a.click();
+    }
+
+    function copyAllText() {
+      const txt = state.events.map(ev => `[${ev.realStart} - ${ev.realEnd}] ${ev.type === 'SPEECH' ? (state.speakerNames[ev.speakerId] || ev.speakerId) : ev.type}: ${ev.text}`).join('\n');
+      navigator.clipboard.writeText(txt);
+      alert('បានចម្លងអត្ថបទទាំងអស់រួចរាល់!');
+    }
+
+    function clearSession() {
+      if (!confirm('តើអ្នកចង់លុបទិន្នន័យបច្ចុប្បន្នដើម្បីចាប់ផ្តើមអង្គប្រជុំថ្មីទេ?')) return;
+      state.sessionId = 'session_' + Date.now();
+      state.events = [];
+      state.elapsedSec = 0;
+      document.getElementById('sessionTimer').textContent = '00:00:00';
+      document.getElementById('minutesBox').classList.add('hidden');
+      renderTranscript();
+    }
+
+    function runDemoMeeting() {
+      state.events = [
+        { id: 'd1', type: 'SPEECH', startSec: 0, endSec: 720, realStart: '08:00:00', realEnd: '08:12:00', speakerId: 'SPEAKER_1', text: 'សូមស្វាគមន៍សមាជិកទាំងអស់មកកាន់អង្គប្រជុំប្រចាំត្រីមាស។ ថ្ងៃនេះយើងនឹងពិភាក្សាអំពី Project Timeline និង Budget ឆ្នាំ 2026។' },
+        { id: 'd2', type: 'SILENCE', startSec: 720, endSec: 870, realStart: '08:12:00', realEnd: '08:14:30', text: 'ស្ងាត់ (VAD មិនឃើញសំឡេងនិយាយ)' },
+        { id: 'd3', type: 'SPEECH', startSec: 870, endSec: 3600, realStart: '08:14:30', realEnd: '09:00:00', speakerId: 'SPEAKER_2', text: 'បាទអរគុណប្រធាន។ ចំពោះផ្នែកបច្ចេកទេស យើងបានតេស្តប្រព័ន្ធ AI Voice-to-Text សម្រាប់ភាសាខ្មែរ អង់គ្លេស និងចិន (中文) រួចរាល់ហើយ ដំណើរការបានរលូនល្អ។' },
+        { id: 'd4', type: 'PAUSE', startSec: 3600, endSec: 4500, realStart: '09:00:00', realEnd: '09:15:00', text: 'សម្រាកអង្គប្រជុំ (Coffee Break)' },
+        { id: 'd5', type: 'SPEECH', startSec: 4500, endSec: 7200, realStart: '09:15:00', realEnd: '10:00:00', speakerId: 'SPEAKER_3', text: 'សូមបន្ថែមបន្តិច ចំពោះដៃគូខាងចិន ពួកគាត់ស្នើឱ្យមានការ Export ជាឯកសារ Word និងផ្ញើចូល Telegram ភ្លាមៗក្រោយចប់ប្រជុំ។' }
+      ];
+      state.elapsedSec = 7200;
+      document.getElementById('sessionTimer').textContent = formatDuration(7200);
+      renderTranscript();
+    }
+
+    let subListening = false, subSizeIdx = 1, subOpIdx = 1;
+    const subSizes = ['text-xs', 'text-sm', 'text-base', 'text-lg'];
+    const subOpacities = ['bg-black/40', 'bg-black/75', 'bg-black/95'];
+
+    function syncSubLangPair() {
+      const src = document.getElementById('subSrcLang')?.value || 'zh';
+      const tgt = document.getElementById('subTgtLang')?.value || 'km';
+      if (window.AndroidBridge && window.AndroidBridge.setOverlayLangPair) {
+        try { window.AndroidBridge.setOverlayLangPair(`${src.toUpperCase()} → ${tgt.toUpperCase()}`); } catch (_) {}
+      }
+    }
+    function swapSubLangs() {
+      const srcEl = document.getElementById('subSrcLang');
+      const tgtEl = document.getElementById('subTgtLang');
+      if (!srcEl || !tgtEl) return;
+      const tmp = srcEl.value;
+      srcEl.value = tgtEl.value;
+      tgtEl.value = tmp;
+      syncSubLangPair();
+    }
+    function toggleFloatingSubtitles() { document.getElementById('floatingSubtitles').classList.toggle('hidden'); }
+    function cycleSubSize() {
+      const box = document.getElementById('subTextContainer');
+      box.classList.remove(subSizes[subSizeIdx]);
+      subSizeIdx = (subSizeIdx + 1) % subSizes.length;
+      box.classList.add(subSizes[subSizeIdx]);
+    }
+    function cycleSubOpacity() {
+      const el = document.getElementById('floatingSubtitles');
+      el.classList.remove(subOpacities[subOpIdx]);
+      subOpIdx = (subOpIdx + 1) % subOpacities.length;
+      el.classList.add(subOpacities[subOpIdx]);
+    }
+    function toggleSubtitleListen() {
+      subListening = !subListening;
+      const btn = document.getElementById('subMicBtn');
+      if (subListening) {
+        btn.classList.replace('bg-indigo-600', 'bg-rose-600');
+        document.getElementById('subOriginal').textContent = '我们今天讨论一下新项目的进度。';
+        document.getElementById('subTranslated').textContent = 'ថ្ងៃនេះយើងពិភាក្សាអំពីវឌ្ឍនភាពនៃគម្រោងថ្មី។';
+      } else {
+        btn.classList.replace('bg-rose-600', 'bg-indigo-600');
+        document.getElementById('subOriginal').textContent = 'Paused...';
+      }
+    }
+
+    function initDraggableOverlay() {
+      const el = document.getElementById('floatingSubtitles');
+      const handle = document.getElementById('floatingHeader');
+      let isDragging = false, startX, startY, origX, origY;
+      handle.addEventListener('pointerdown', (e) => {
+        isDragging = true; startX = e.clientX; startY = e.clientY;
+        const rect = el.getBoundingClientRect(); origX = rect.left; origY = rect.top;
+        handle.setPointerCapture(e.pointerId);
+      });
+      handle.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        el.style.left = (origX + e.clientX - startX) + 'px';
+        el.style.top = (origY + e.clientY - startY) + 'px';
+        el.style.right = 'auto';
+      });
+      handle.addEventListener('pointerup', () => isDragging = false);
+    }
+
+    const OFFLINE_PACKS = [
+      { id: 'km_mlkit', name: 'Khmer (ភាសាខ្មែរ) — Fallback: Gemini / Sherpa-ONNX', size: '31 MB', installed: true },
+      { id: 'en_stt', name: 'English — ML Kit Offline + STT', size: '110 MB', installed: true },
+      { id: 'zh_stt', name: 'Chinese (中文) — ML Kit Offline + STT', size: '145 MB', installed: false },
+      { id: 'ja_stt', name: 'Japanese (日本語) — ML Kit Offline + STT', size: '130 MB', installed: false },
+      { id: 'ko_stt', name: 'Korean (한국어) — ML Kit Offline + STT', size: '125 MB', installed: false },
+      { id: 'th_stt', name: 'Thai (ไทย) — ML Kit Offline + STT', size: '95 MB', installed: false },
+      { id: 'vi_stt', name: 'Vietnamese (Tiếng Việt) — ML Kit Offline + STT', size: '90 MB', installed: false },
+      { id: 'lo_fallback', name: 'Lao (ລາວ) — Online / Sherpa-ONNX Fallback', size: 'Online/ONNX', installed: false },
+      { id: 'my_fallback', name: 'Burmese (မြန်မာ) — Online / Sherpa-ONNX Fallback', size: 'Online/ONNX', installed: false },
+      { id: 'id_stt', name: 'Indonesian (Bahasa Indonesia) — ML Kit Offline', size: '85 MB', installed: false },
+      { id: 'ms_stt', name: 'Malay (Bahasa Melayu) — ML Kit Offline', size: '85 MB', installed: false },
+      { id: 'tl_stt', name: 'Tagalog / Filipino — ML Kit Offline', size: '80 MB', installed: false },
+      { id: 'whisper_turbo', name: 'Whisper Large-v3-Turbo (PC Local Multilingual)', size: '820 MB', installed: false }
+    ];
+
+    function renderPacks() {
+      document.getElementById('packsList').innerHTML = OFFLINE_PACKS.map((p, idx) => `
+        <div class="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
+          <div><div class="text-sm font-medium text-slate-200">${p.name}</div><div class="text-[11px] text-slate-500">${p.size}</div></div>
+          <button onclick="togglePack(${idx})" class="px-3 py-1.5 rounded-lg text-xs font-medium ${p.installed ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-indigo-600 hover:bg-indigo-500 text-white'}">${p.installed ? 'បានទាញយក ✓' : 'Download'}</button>
+        </div>`).join('');
+    }
+    function togglePack(idx) {
+      OFFLINE_PACKS[idx].installed = !OFFLINE_PACKS[idx].installed;
+      if (OFFLINE_PACKS[idx].installed && window.AndroidBridge && window.AndroidBridge.downloadLanguagePack) {
+        try { window.AndroidBridge.downloadLanguagePack(OFFLINE_PACKS[idx].id.split('_')[0]); } catch (_) {}
+      }
+      renderPacks();
+    }
+    async function downloadAllPacks() {
+      const wrap = document.getElementById('packsOverallBarWrap');
+      const bar = document.getElementById('packsOverallBar');
+      const pctEl = document.getElementById('packsOverallPct');
+      const label = document.getElementById('packsOverallLabel');
+      wrap.classList.remove('hidden');
+      if (window.AndroidBridge && window.AndroidBridge.downloadAllLanguagePacks) {
+        try { window.AndroidBridge.downloadAllLanguagePacks(); } catch (_) {}
+      }
+      for (let i = 0; i < OFFLINE_PACKS.length; i++) {
+        OFFLINE_PACKS[i].installed = true;
+        const pct = Math.round(((i + 1) / OFFLINE_PACKS.length) * 100);
+        label.textContent = `Queuing ${OFFLINE_PACKS[i].name}`;
+        bar.style.width = pct + '%';
+        pctEl.textContent = pct + '%';
+        renderPacks();
+        await new Promise(r => setTimeout(r, 80));
+      }
+      label.textContent = 'All offline packs queued ✓';
+    }
+
+    function switchTab(tab) {
+      document.getElementById('panel-live').classList.toggle('hidden', tab !== 'live');
+      document.getElementById('panel-upload').classList.toggle('hidden', tab !== 'upload');
+      ['tab-live', 'mtab-live'].forEach(id => {
+        document.getElementById(id).className = tab === 'live'
+          ? 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition bg-indigo-600 text-white flex-1 md:flex-none'
+          : 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition text-slate-300 flex-1 md:flex-none';
+      });
+      ['tab-upload', 'mtab-upload'].forEach(id => {
+        document.getElementById(id).className = tab === 'upload'
+          ? 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition bg-indigo-600 text-white flex-1 md:flex-none'
+          : 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition text-slate-300 flex-1 md:flex-none';
+      });
+    }
+
+    function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+    function formatDuration(sec) { return [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map(v => String(v).padStart(2, '0')).join(':'); }
+    function formatShortDuration(sec) { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return h > 0 ? `${h}h ${m}m` : (m > 0 ? `${m}m ${s}s` : `${s}s`); }
+    function formatClockFromOffset(offsetSec) { return new Date((state.startTimeMs || Date.now()) + offsetSec * 1000).toLocaleTimeString('en-GB'); }
+    function blobToBase64(blob) { return new Promise(r => { const fr = new FileReader(); fr.onloadend = () => r(fr.result.split(',')[1]); fr.readAsDataURL(blob); }); }
+  </script>
+</body>
+</html>

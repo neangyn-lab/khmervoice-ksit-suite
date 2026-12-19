@@ -1,0 +1,175 @@
+import os
+import shutil
+import subprocess
+import tempfile
+import requests
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+try:
+    from faster_whisper import WhisperModel
+except ImportError:
+    WhisperModel = None
+
+app = FastAPI(title="KhmerVoice Local Engine")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DEVICE = "cuda" if os.environ.get("USE_CUDA", "0") == "1" else "cpu"
+COMPUTE_TYPE = "float16" if DEVICE == "cuda" else "int8"
+MODEL_NAME = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
+
+# Supported languages: Khmer (primary), EN, ZH, JA, KO, and all ASEAN languages
+SUPPORTED_LANGUAGES = [
+    "mixed", "km", "en", "zh", "ja", "ko",
+    "th", "vi", "lo", "my", "id", "ms", "tl"
+]
+
+# Lazy-load model so /health responds immediately
+_model = None
+
+
+def get_model():
+    global _model
+    if WhisperModel is None:
+        raise HTTPException(
+            status_code=500,
+            detail="faster-whisper is not installed. Run: pip install -r local-engine/requirements.txt"
+        )
+    if _model is None:
+        _model = WhisperModel(MODEL_NAME, device=DEVICE, compute_type=COMPUTE_TYPE)
+    return _model
+
+
+def _convert_to_wav_if_needed(src_path: str) -> tuple[str, bool]:
+    """Converts non-WAV browser/mobile audio (.webm/.mp4/.m4a/.ogg/.mp3) to 16kHz mono WAV via ffmpeg when available."""
+    ext = os.path.splitext(src_path)[1].lower()
+    if ext == ".wav":
+        return src_path, False
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return src_path, False
+    wav_path = src_path + ".converted.wav"
+    proc = subprocess.run(
+        [ffmpeg_bin, "-y", "-i", src_path, "-ar", "16000", "-ac", "1", wav_path],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0 or not os.path.exists(wav_path):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Audio decode failed for {ext}: {proc.stderr.strip()[-300:]}"
+        )
+    return wav_path, True
+
+
+@app.get("/health")
+def health():
+    return {
+        "ok": True,
+        "status": "ok",
+        "service": "KhmerVoice Local Engine",
+        "model": MODEL_NAME,
+        "device": DEVICE,
+        "faster_whisper_installed": WhisperModel is not None,
+        "ffmpeg_available": shutil.which("ffmpeg") is not None,
+        "supported_languages": SUPPORTED_LANGUAGES,
+    }
+
+
+@app.post("/transcribe")
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    language: str = Form("mixed")
+):
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+
+    lang_param = None if language == "mixed" or language not in SUPPORTED_LANGUAGES else language
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in {".webm", ".mp4", ".m4a", ".ogg", ".mp3", ".wav", ".flac", ".aac"}:
+        ext = ".webm"
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = tmp.name
+
+    decode_path = tmp_path
+    converted = False
+    try:
+        decode_path, converted = _convert_to_wav_if_needed(tmp_path)
+        segments, info = get_model().transcribe(
+            decode_path,
+            language=lang_param,
+            vad_filter=True,
+            vad_parameters=dict(min_silence_duration_ms=1000)
+        )
+
+        results = []
+        timeline = []
+        for idx, seg in enumerate(segments):
+            start_s = round(seg.start)
+            end_s = max(start_s + 1, round(seg.end))
+            speaker_id = f"SPEAKER_{(idx % 2) + 1}"
+            text = seg.text.strip()
+            results.append({
+                "start_offset_sec": start_s,
+                "end_offset_sec": end_s,
+                "speaker_id": speaker_id,
+                "language": info.language or language,
+                "text": text
+            })
+            timeline.append({
+                "type": "SPEECH",
+                "startSec": start_s,
+                "endSec": end_s,
+                "speakerId": speaker_id,
+                "language": info.language or language,
+                "text": text
+            })
+
+        return {
+            "language": info.language or language,
+            "segments": results,
+            "timeline": timeline
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}")
+    finally:
+        if converted and os.path.exists(decode_path):
+            os.remove(decode_path)
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+class TelegramPayload(BaseModel):
+    bot_token: str
+    chat_id: str
+    thread_id: int | None = None
+    text: str
+
+
+@app.post("/send-telegram")
+def send_telegram(payload: TelegramPayload):
+    url = f"https://api.telegram.org/bot{payload.bot_token}/sendMessage"
+    body = {"chat_id": payload.chat_id, "text": payload.text, "parse_mode": "Markdown"}
+    if payload.thread_id:
+        body["message_thread_id"] = payload.thread_id
+    r = requests.post(url, json=body, timeout=15)
+    return {"ok": r.ok, "status": r.status_code, "response": r.json()}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    # Host 0.0.0.0 allows mobile phones on the same Wi-Fi/LAN to connect
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+

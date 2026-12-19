@@ -1,0 +1,333 @@
+package com.khmervoice.aisuite
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.*
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.khmervoice.aisuite.service.OverlaySubtitleService
+import com.khmervoice.aisuite.translation.LanguagePackManager
+import com.khmervoice.aisuite.update.AppUpdateManager
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private val languagePackManager = LanguagePackManager()
+    private val appUpdateManager = AppUpdateManager()
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = fileUploadCallback ?: return@registerForActivityResult
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        callback.onReceiveValue(uris)
+        fileUploadCallback = null
+    }
+
+    private val runtimePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> }
+
+    private val overlayPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        if (Settings.canDrawOverlays(this)) {
+            startOverlayService()
+        } else {
+            Toast.makeText(
+                this,
+                "Please allow 'Display over other apps' for floating live subtitles.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        requestInitialPermissions()
+
+        val root = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#020617"))
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#020617"))
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                allowFileAccess = true
+                allowContentAccess = true
+                mediaPlaybackRequiresUserGesture = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            }
+            addJavascriptInterface(AndroidBridge(), "AndroidBridge")
+            webViewClient = WebViewClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    runOnUiThread { request.grant(request.resources) }
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    fileUploadCallback?.onReceiveValue(null)
+                    fileUploadCallback = filePathCallback
+                    return try {
+                        val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "audio/*"
+                        }
+                        fileChooserLauncher.launch(intent)
+                        true
+                    } catch (e: Exception) {
+                        fileUploadCallback = null
+                        false
+                    }
+                }
+            }
+        }
+
+        val overlayToggle = TextView(this).apply {
+            text = "Overlay Subtitles"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(32, 18, 32, 18)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC0EA5E9"))
+                cornerRadius = 999f
+            }
+            setOnClickListener {
+                toggleSystemOverlay()
+            }
+        }
+
+        val buttonParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.END
+        ).apply {
+            setMargins(0, 0, 32, 48)
+        }
+
+        root.addView(webView)
+        root.addView(overlayToggle, buttonParams)
+        setContentView(root)
+
+        val vercelUrl = BuildConfig.VERCEL_APP_URL.trim()
+        val hasVercelUrl = vercelUrl.startsWith("http") && !vercelUrl.contains("<PASTE_")
+        webView.loadUrl(if (hasVercelUrl) vercelUrl else "file:///android_asset/index.html")
+        // Silent background check for newer APK releases
+        appUpdateManager.checkForUpdates(this, manual = false)
+    }
+
+    private fun requestInitialPermissions() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isNotEmpty()) {
+            runtimePermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun toggleSystemOverlay() {
+        if (OverlaySubtitleService.isRunning) {
+            stopService(Intent(this, OverlaySubtitleService::class.java))
+            Toast.makeText(this, "Floating subtitles stopped", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            overlayPermissionLauncher.launch(intent)
+        } else {
+            startOverlayService()
+        }
+    }
+
+    private fun startOverlayService() {
+        val intent = Intent(this, OverlaySubtitleService::class.java)
+        ContextCompat.startForegroundService(this, intent)
+        Toast.makeText(this, "Floating subtitles active", Toast.LENGTH_SHORT).show()
+    }
+
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun toggleOverlay() {
+            runOnUiThread { toggleSystemOverlay() }
+        }
+
+        @JavascriptInterface
+        fun updateOverlayText(original: String, translated: String) {
+            if (!OverlaySubtitleService.isRunning) return
+            val intent = Intent(this@MainActivity, OverlaySubtitleService::class.java).apply {
+                action = OverlaySubtitleService.ACTION_UPDATE_TEXT
+                putExtra(OverlaySubtitleService.EXTRA_ORIGINAL, original)
+                putExtra(OverlaySubtitleService.EXTRA_TRANSLATED, translated)
+            }
+            startService(intent)
+        }
+
+        @JavascriptInterface
+        fun setOverlayLangPair(pair: String) {
+            if (!OverlaySubtitleService.isRunning) return
+            val intent = Intent(this@MainActivity, OverlaySubtitleService::class.java).apply {
+                action = OverlaySubtitleService.ACTION_SET_LANG_PAIR
+                putExtra(OverlaySubtitleService.EXTRA_LANG_PAIR, pair)
+            }
+            startService(intent)
+        }
+
+        @JavascriptInterface
+        fun downloadLanguagePack(langCode: String) {
+            languagePackManager.prepareTranslator(
+                sourceLangTag = "en",
+                targetLangTag = langCode,
+                onReady = {
+                    Toast.makeText(this@MainActivity, "Offline pack ready: $langCode", Toast.LENGTH_SHORT).show()
+                },
+                onError = { err ->
+                    Toast.makeText(this@MainActivity, err.message ?: "Pack fallback active", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        @JavascriptInterface
+        fun downloadAllLanguagePacks() {
+            languagePackManager.downloadAllOfflinePacks(
+                onOverallProgress = { _, _, _ -> },
+                onComplete = { ok, fallback ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Downloaded $ok packs ($fallback online/ONNX fallback)",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            )
+        }
+
+        @JavascriptInterface
+        fun startNativeLiveSpeech(langTag: String) {
+            runOnUiThread {
+                if (!SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
+                    Toast.makeText(this@MainActivity, "On-device SpeechRecognizer unavailable", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                speechRecognizer?.destroy()
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {}
+                        override fun onBeginningOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {}
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {}
+                        override fun onError(error: Int) {}
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                            val safe = text.replace("'", "\\'").replace("\n", " ")
+                            webView.evaluateJavascript("window.onNativeSpeechPartial && window.onNativeSpeechPartial('$safe')", null)
+                        }
+                        override fun onResults(results: Bundle?) {
+                            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                            val safe = text.replace("'", "\\'").replace("\n", " ")
+                            webView.evaluateJavascript("window.onNativeSpeechResult && window.onNativeSpeechResult('$safe')", null)
+                        }
+                    })
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag.ifBlank { "km-KH" })
+                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    }
+                    startListening(intent)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopNativeLiveSpeech() {
+            runOnUiThread {
+                speechRecognizer?.stopListening()
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+            }
+        }
+
+        @JavascriptInterface
+        fun checkForUpdates() {
+            runOnUiThread { appUpdateManager.checkForUpdates(this@MainActivity, manual = true) }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        languagePackManager.close()
+        appUpdateManager.cancel()
+    }
+
+    override fun onBackPressed() {
+        if (this::webView.isInitialized) {
+            // Safely close any open in-app modal (e.g. Language Packs) before popping history or exiting
+            webView.evaluateJavascript(
+                "(function(){var ms=['packsModal','settingsModal','historyModal'];for(var i=0;i<ms.length;i++){var el=document.getElementById(ms[i]);if(el&&!el.classList.contains('hidden')){el.classList.add('hidden');return 'closed';}}return 'none';})()"
+            ) { result ->
+                if (result == "\"closed\"") return@evaluateJavascript
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    @Suppress("DEPRECATION")
+                    super.onBackPressed()
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+}
+
