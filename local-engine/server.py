@@ -66,7 +66,7 @@ def _convert_to_wav_if_needed(src_path: str) -> tuple[str, bool]:
         return src_path, False
     wav_path = src_path + ".converted.wav"
     proc = subprocess.run(
-        [ffmpeg_bin, "-y", "-i", src_path, "-ar", "16000", "-ac", "1", wav_path],
+        [ffmpeg_bin, "-y", "-i", src_path, "-af", "dynaudnorm", "-ar", "16000", "-ac", "1", wav_path],
         capture_output=True,
         text=True,
     )
@@ -102,6 +102,7 @@ def _split_audio_with_ffmpeg(src_path: str, segment_sec: int = 120) -> tuple[lis
     proc = subprocess.run(
         [
             ffmpeg_bin, "-y", "-i", src_path,
+            "-af", "dynaudnorm",
             "-f", "segment",
             "-segment_time", str(segment_sec),
             "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",

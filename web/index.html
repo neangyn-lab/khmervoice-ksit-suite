@@ -711,10 +711,22 @@
 
     async function startRecording() {
       try {
-        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // Meeting-room friendly capture: disable aggressive echo/noise cancellation
+        // so distant/quiet speakers and phone speakers are NOT muted, and enable autoGainControl.
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: true
+          }
+        });
       } catch (err) {
-        alert('មិនអាចបើកមីក្រូហ្វូនបានទេ! សូមអនុញ្ញាត Microphone Permission ឬប្រើ HTTPS។');
-        return;
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (err2) {
+          alert('មិនអាចបើកមីក្រូហ្វូនបានទេ! សូមអនុញ្ញាត Microphone Permission ឬប្រើ HTTPS។');
+          return;
+        }
       }
 
       state.isRecording = true;
@@ -1133,7 +1145,10 @@
         }
         if (interim) updateLivePartialBubble(interim);
       };
-      speechRecognition.onerror = (e) => appLog('ERROR', 'LIVE_SR', e.error || 'unknown');
+      speechRecognition.onerror = (e) => {
+        if (e.error === 'no-speech') return; // Harmless pause in meeting; auto-restarts on end
+        appLog('ERROR', 'LIVE_SR', e.error || 'unknown');
+      };
       speechRecognition.onend = () => {
         if (state.isRecording && !state.isPaused) {
           try { speechRecognition.start(); } catch (_) {}
