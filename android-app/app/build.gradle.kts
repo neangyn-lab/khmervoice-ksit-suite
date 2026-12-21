@@ -14,7 +14,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        buildConfigField("String", "VERCEL_APP_URL", "\"<PASTE_YOUR_VERCEL_URL_HERE>\"")
+        buildConfigField("String", "VERCEL_APP_URL", "\"https://khmervoice-ksit-suite.vercel.app\"")
         buildConfigField("String", "GITHUB_RELEASES_API", "\"https://api.github.com/repos/neangyn-lab/khmervoice-ksit-suite/releases/latest\"")
     }
 
