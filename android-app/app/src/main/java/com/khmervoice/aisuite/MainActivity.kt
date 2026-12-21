@@ -220,15 +220,27 @@ class MainActivity : AppCompatActivity() {
             startService(intent)
         }
 
+        private fun emitLog(level: String, tag: String, message: String) {
+            val safe = message.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").replace("\r", "")
+            runOnUiThread {
+                if (this@MainActivity::webView.isInitialized) {
+                    webView.evaluateJavascript("window.onNativeLog && window.onNativeLog('$level','$tag','$safe')", null)
+                }
+            }
+        }
+
         @JavascriptInterface
         fun downloadLanguagePack(langCode: String) {
+            emitLog("INFO", "MLKIT", "Starting download for pack: $langCode")
             languagePackManager.prepareTranslator(
                 sourceLangTag = "en",
                 targetLangTag = langCode,
                 onReady = {
+                    emitLog("INFO", "MLKIT", "Offline pack ready: $langCode")
                     Toast.makeText(this@MainActivity, "Offline pack ready: $langCode", Toast.LENGTH_SHORT).show()
                 },
                 onError = { err ->
+                    emitLog("ERROR", "MLKIT", "Pack $langCode failed: ${err.message}")
                     Toast.makeText(this@MainActivity, err.message ?: "Pack fallback active", Toast.LENGTH_SHORT).show()
                 }
             )
@@ -236,9 +248,13 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun downloadAllLanguagePacks() {
+            emitLog("INFO", "MLKIT", "Starting sequential download of all offline packs")
             languagePackManager.downloadAllOfflinePacks(
-                onOverallProgress = { _, _, _ -> },
+                onOverallProgress = { completed, total, lang ->
+                    emitLog("INFO", "MLKIT", "Queue $completed/$total ($lang)")
+                },
                 onComplete = { ok, fallback ->
+                    emitLog("INFO", "MLKIT", "Completed: $ok ready, $fallback fallback/online")
                     Toast.makeText(
                         this@MainActivity,
                         "Downloaded $ok packs ($fallback online/ONNX fallback)",
@@ -252,18 +268,24 @@ class MainActivity : AppCompatActivity() {
         fun startNativeLiveSpeech(langTag: String) {
             runOnUiThread {
                 if (!SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
+                    emitLog("ERROR", "SPEECH", "On-device SpeechRecognizer unavailable on this device")
                     Toast.makeText(this@MainActivity, "On-device SpeechRecognizer unavailable", Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
+                emitLog("INFO", "SPEECH", "Starting SpeechRecognizer lang=$langTag (preferOffline=true)")
                 speechRecognizer?.destroy()
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity).apply {
                     setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {}
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            emitLog("INFO", "SPEECH", "Ready for speech ($langTag)")
+                        }
                         override fun onBeginningOfSpeech() {}
                         override fun onRmsChanged(rmsdB: Float) {}
                         override fun onBufferReceived(buffer: ByteArray?) {}
                         override fun onEndOfSpeech() {}
-                        override fun onError(error: Int) {}
+                        override fun onError(error: Int) {
+                            emitLog("ERROR", "SPEECH", "SpeechRecognizer error code=$error (lang=$langTag)")
+                        }
                         override fun onEvent(eventType: Int, params: Bundle?) {}
                         override fun onPartialResults(partialResults: Bundle?) {
                             val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return

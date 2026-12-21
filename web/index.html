@@ -70,6 +70,10 @@
 
       <!-- Right Actions -->
       <div class="flex items-center gap-1.5">
+        <button onclick="openModal('logModal')" title="Diagnostic Logs (Copy Errors)" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 transition relative">
+          <i data-lucide="terminal" class="w-5 h-5"></i>
+          <span id="logErrorDot" class="hidden absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500"></span>
+        </button>
         <button onclick="openModal('packsModal')" title="Offline Language Packs" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
           <i data-lucide="download-cloud" class="w-5 h-5"></i>
         </button>
@@ -358,9 +362,10 @@
         <div id="localUrlGroup" class="hidden">
           <label class="block text-xs text-slate-400 mb-1">PC Local Server URL (LAN / Localhost)</label>
           <div class="flex gap-2">
-            <input type="text" id="settingLocalUrl" value="http://localhost:8000" onchange="saveSettings()" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-            <button type="button" onclick="testLocalServer()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 border border-slate-700 whitespace-nowrap">Test Connection (តេស្តការភ្ជាប់)</button>
+            <input type="text" id="settingLocalUrl" value="http://localhost:8000" onchange="saveSettings()" class="min-w-0 flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs sm:text-sm" />
+            <button type="button" onclick="testLocalServer()" class="shrink-0 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 border border-slate-700 whitespace-nowrap">Test</button>
           </div>
+          <div class="text-[10px] text-slate-500 mt-1">លើទូរស័ព្ទ សូមប្រើ IP របស់ PC (ឧ. http://192.168.1.x:8000) ក្នុង Wi-Fi តែមួយ។</div>
           <div id="localServerStatus" class="text-[11px] text-slate-500 mt-1"></div>
         </div>
 
@@ -436,6 +441,22 @@
     </div>
   </div>
 
+  <!-- DIAGNOSTIC LOGS MODAL -->
+  <div id="logModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-5 shadow-2xl max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="font-bold text-base flex items-center gap-2"><i data-lucide="terminal" class="w-5 h-5 text-amber-400"></i> Diagnostic Logs (Copy ផ្ញើជួសជុល)</h3>
+        <button onclick="closeModal('logModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <p class="text-xs text-slate-400 mb-3">រាល់ Error ពីការ Download Model, Speech, Upload, ឬ API នឹងបង្ហាញនៅទីនេះ។</p>
+      <div class="flex gap-2 mb-3">
+        <button type="button" onclick="copyDiagnosticLogs()" class="flex-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Copy Logs</button>
+        <button type="button" onclick="clearDiagnosticLogs()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">Clear</button>
+      </div>
+      <pre id="diagnosticLogOutput" class="flex-1 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] font-mono text-slate-300 whitespace-pre-wrap break-words min-h-[180px]">No logs yet.</pre>
+    </div>
+  </div>
+
   <!-- HISTORY MODAL -->
   <div id="historyModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-5 shadow-2xl max-h-[80vh] flex flex-col">
@@ -491,6 +512,9 @@
     window.addEventListener('DOMContentLoaded', () => {
       lucide.createIcons();
       loadSettings();
+      appLog('INFO', 'APP', `Loaded KhmerVoice AI (ua=${navigator.userAgent.slice(0, 60)}, androidBridge=${!!window.AndroidBridge})`);
+      window.addEventListener('error', (e) => appLog('ERROR', 'WINDOW', `${e.message} @ ${e.filename}:${e.lineno}`));
+      window.addEventListener('unhandledrejection', (e) => appLog('ERROR', 'PROMISE', e.reason?.message || String(e.reason)));
       renderPacks();
       loadHistoryList();
       setInterval(() => {
@@ -950,6 +974,11 @@
       const statusEl = document.getElementById('uploadStatusText');
       if (statusEl) statusEl.textContent = 'កំពុងបំប្លែងសំឡេងទៅ 16kHz PCM (Offline)...';
       const pcm = await decodeBlobTo16kMonoPCM(blob);
+      return transcribePcmOfflineWasm(pcm);
+    }
+
+    async function transcribePcmOfflineWasm(pcm) {
+      const statusEl = document.getElementById('uploadStatusText');
       if (!_whisperWorker) {
         _whisperWorker = new Worker('whisper-worker.js', { type: 'module' });
       }
@@ -1048,6 +1077,61 @@
         }
       }
 
+      appLog('INFO', 'UPLOAD', `Start ${file.name} (${(file.size / 1048576).toFixed(2)} MB, type=${file.type || 'unknown'}, engine=${state.settings.engine})`);
+
+      // Fix: In Mode C (browser/WASM), NEVER slice compressed .m4a/.mp3 containers before decodeAudioData().
+      // Decode the full file header once into 16kHz mono PCM, then slice into 30s PCM windows.
+      if (state.settings.engine === 'browser') {
+        try {
+          status.textContent = 'កំពុងអាន និងបំប្លែងឯកសារសំឡេងទៅ 16kHz PCM...';
+          bar.className = 'bg-indigo-500 h-full transition-all duration-300';
+          bar.style.width = '5%';
+          pct.textContent = '5%';
+          const fullPcm = await decodeBlobTo16kMonoPCM(file);
+          const windowSamples = 30 * 16000;
+          const totalWindows = Math.max(1, Math.ceil(fullPcm.length / windowSamples));
+          let totalSegs = 0;
+          for (let w = 0; w < totalWindows; w++) {
+            const slice = fullPcm.slice(w * windowSamples, Math.min(fullPcm.length, (w + 1) * windowSamples));
+            const p = Math.round(((w + 1) / totalWindows) * 100);
+            status.textContent = `កំពុងបំប្លែងផ្នែកទី ${w + 1} / ${totalWindows} (Offline Whisper)...`;
+            bar.style.width = p + '%';
+            pct.textContent = p + '%';
+            const segs = await transcribePcmOfflineWasm(slice);
+            const offsetSec = w * 30;
+            segs.forEach(seg => {
+              addEvent({
+                type: 'SPEECH',
+                startSec: offsetSec + (seg.start_offset_sec || 0),
+                endSec: offsetSec + (seg.end_offset_sec || 5),
+                realStart: formatClockFromOffset(offsetSec + (seg.start_offset_sec || 0)),
+                realEnd: formatClockFromOffset(offsetSec + (seg.end_offset_sec || 5)),
+                speakerId: seg.speaker_id || 'SPEAKER_1',
+                language: seg.language || state.settings.lang,
+                text: seg.text
+              });
+            });
+            totalSegs += segs.length;
+            state.elapsedSec = offsetSec + 30;
+          }
+          if (totalSegs === 0) {
+            status.textContent = '⚠️ មិនមានអត្ថបទត្រូវបានរកឃើញទេ (សំឡេងស្ងាត់ ឬម៉ូដែល Offline មិនស្គាល់ភាសានេះ)។';
+            bar.className = 'bg-amber-500 h-full transition-all duration-300';
+            appLog('WARN', 'UPLOAD_C', `0 segments for ${file.name}`);
+          } else {
+            status.textContent = `បំប្លែងឯកសារសំឡេងរួចរាល់ ១០០%! (${totalSegs} ឃ្លា)`;
+            bar.className = 'bg-emerald-500 h-full transition-all duration-300';
+            appLog('INFO', 'UPLOAD_C', `Completed ${file.name}: ${totalSegs} segments`);
+          }
+        } catch (err) {
+          appLog('ERROR', 'UPLOAD_C', `Decode/WASM failed for ${file.name}: ${err.message}`);
+          status.textContent = `❌ មិនអាចបំប្លែង ${file.name} លើទូរស័ព្ទបានទេ (${err.message})។ សូមប្រើ Mode A (Gemini) ឬ Mode B (PC Server) សម្រាប់ឯកសារធំ។`;
+          bar.className = 'bg-rose-500 h-full transition-all duration-300';
+        }
+        saveSessionToStorage();
+        return;
+      }
+
       let totalNewSegments = 0;
       let hadError = null;
       for (let i = startIndex; i < totalChunks; i++) {
@@ -1066,6 +1150,7 @@
           localStorage.setItem('khmervoice_upload_state', JSON.stringify({ fileKey, lastCompletedChunk: i, totalChunks }));
         } catch (err) {
           hadError = err;
+          appLog('ERROR', 'UPLOAD', `Chunk ${i + 1}/${totalChunks} failed: ${err.message}`);
           status.textContent = `❌ បរាជ័យនៅកង់ទី ${i + 1}: ${err.message}`;
           bar.className = 'bg-rose-500 h-full transition-all duration-300';
           break;
@@ -1318,13 +1403,58 @@
     function toggleSubtitleListen() {
       subListening = !subListening;
       const btn = document.getElementById('subMicBtn');
+      const src = document.getElementById('subSrcLang')?.value || 'zh';
+      const tgt = document.getElementById('subTgtLang')?.value || 'km';
+      const bcp47Map = {
+        km: 'km-KH', en: 'en-US', zh: 'zh-CN', ja: 'ja-JP', ko: 'ko-KR',
+        th: 'th-TH', vi: 'vi-VN', lo: 'lo-LA', my: 'my-MM', id: 'id-ID', ms: 'ms-MY', tl: 'fil-PH'
+      };
       if (subListening) {
         btn.classList.replace('bg-indigo-600', 'bg-rose-600');
-        document.getElementById('subOriginal').textContent = '我们今天讨论一下新项目的进度。';
-        document.getElementById('subTranslated').textContent = 'ថ្ងៃនេះយើងពិភាក្សាអំពីវឌ្ឍនភាពនៃគម្រោងថ្មី។';
+        document.getElementById('subOriginal').textContent = `Listening (${src.toUpperCase()})...`;
+        document.getElementById('subTranslated').textContent = `កំពុងស្តាប់ ${src.toUpperCase()} → ${tgt.toUpperCase()}...`;
+        appLog('INFO', 'SUBTITLE', `Start listening ${src} -> ${tgt}`);
+        window.onNativeSpeechPartial = (txt) => {
+          document.getElementById('subOriginal').textContent = txt;
+        };
+        window.onNativeSpeechResult = (txt) => {
+          document.getElementById('subOriginal').textContent = txt;
+          document.getElementById('subTranslated').textContent = txt;
+          appLog('INFO', 'SUBTITLE_TXT', txt);
+        };
+        if (window.AndroidBridge && window.AndroidBridge.startNativeLiveSpeech) {
+          try { window.AndroidBridge.startNativeLiveSpeech(bcp47Map[src] || 'en-US'); return; } catch (e) { appLog('ERROR', 'SUBTITLE', e.message); }
+        }
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+          document.getElementById('subTranslated').textContent = 'Device browser does not support SpeechRecognition.';
+          appLog('ERROR', 'SUBTITLE', 'SpeechRecognition API unavailable');
+          return;
+        }
+        try {
+          if (speechRecognition) speechRecognition.stop();
+          speechRecognition = new SR();
+          speechRecognition.continuous = true;
+          speechRecognition.interimResults = true;
+          speechRecognition.lang = bcp47Map[src] || 'en-US';
+          speechRecognition.onresult = (e) => {
+            const latest = e.results[e.results.length - 1];
+            const txt = latest[0]?.transcript || '';
+            document.getElementById('subOriginal').textContent = txt;
+            if (latest.isFinal) document.getElementById('subTranslated').textContent = txt;
+          };
+          speechRecognition.onerror = (e) => appLog('ERROR', 'SUBTITLE_SR', e.error || 'unknown');
+          speechRecognition.start();
+        } catch (err) {
+          appLog('ERROR', 'SUBTITLE', err.message);
+        }
       } else {
         btn.classList.replace('bg-rose-600', 'bg-indigo-600');
         document.getElementById('subOriginal').textContent = 'Paused...';
+        if (window.AndroidBridge && window.AndroidBridge.stopNativeLiveSpeech) {
+          try { window.AndroidBridge.stopNativeLiveSpeech(); } catch (_) {}
+        }
+        if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
       }
     }
 
@@ -1412,7 +1542,38 @@
       });
     }
 
-    function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+    function appLog(level, tag, message) {
+      try {
+        const logs = JSON.parse(localStorage.getItem('khmervoice_logs') || '[]');
+        const ts = new Date().toLocaleTimeString('en-GB');
+        logs.push(`[${ts}] [${level}] [${tag}] ${message}`);
+        const trimmed = logs.slice(-200);
+        localStorage.setItem('khmervoice_logs', JSON.stringify(trimmed));
+        const out = document.getElementById('diagnosticLogOutput');
+        if (out) { out.textContent = trimmed.join('\n'); out.scrollTop = out.scrollHeight; }
+        if (level === 'ERROR') document.getElementById('logErrorDot')?.classList.remove('hidden');
+      } catch (_) {}
+    }
+    window.onNativeLog = (level, tag, msg) => appLog(level || 'INFO', tag || 'ANDROID', msg || '');
+    function copyDiagnosticLogs() {
+      const text = (JSON.parse(localStorage.getItem('khmervoice_logs') || '[]')).join('\n') || 'No logs yet.';
+      navigator.clipboard?.writeText(text).then(() => alert('បាន Copy Logs រួចរាល់!')).catch(() => prompt('Copy logs below:', text));
+    }
+    function clearDiagnosticLogs() {
+      localStorage.removeItem('khmervoice_logs');
+      const out = document.getElementById('diagnosticLogOutput');
+      if (out) out.textContent = 'No logs yet.';
+      document.getElementById('logErrorDot')?.classList.add('hidden');
+    }
+
+    function openModal(id) {
+      if (id === 'logModal') {
+        const out = document.getElementById('diagnosticLogOutput');
+        const logs = JSON.parse(localStorage.getItem('khmervoice_logs') || '[]');
+        if (out) out.textContent = logs.length ? logs.join('\n') : 'No logs yet.';
+      }
+      document.getElementById(id).classList.remove('hidden');
+    }
     function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
     function formatDuration(sec) { return [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map(v => String(v).padStart(2, '0')).join(':'); }
     function formatShortDuration(sec) { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return h > 0 ? `${h}h ${m}m` : (m > 0 ? `${m}m ${s}s` : `${s}s`); }
