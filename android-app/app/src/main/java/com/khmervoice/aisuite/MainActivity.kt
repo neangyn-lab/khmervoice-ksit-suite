@@ -352,6 +352,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getAppVersion(): String = "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})"
+
+        @JavascriptInterface
+        fun getAppVersionCode(): Int = BuildConfig.VERSION_CODE
+
+        @JavascriptInterface
         fun checkForUpdates() {
             runOnUiThread { appUpdateManager.checkForUpdates(this@MainActivity, manual = true) }
         }

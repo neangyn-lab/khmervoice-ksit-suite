@@ -416,6 +416,18 @@
             <input type="number" id="tgThreadId" placeholder="Topic ID (Optional)" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
           </div>
         </div>
+
+        <!-- App Version & OTA Update -->
+        <div class="pt-3 border-t border-slate-800 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-emerald-400">កំណែកម្មវិធី (App Version)</span>
+            <span id="appVersionBadge" class="font-mono text-slate-300">Web</span>
+          </div>
+          <div id="updateStatusText" class="text-[11px] text-slate-400">ចុចដើម្បីពិនិត្យកំណែថ្មីពី GitHub Releases</div>
+          <button type="button" onclick="checkAppUpdate()" class="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition">
+            ពិនិត្យកំណែថ្មី & Update (Check for Updates)
+          </button>
+        </div>
       </div>
 
       <button onclick="closeModal('settingsModal')" class="w-full mt-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-sm">រក្សាទុក & បិទ</button>
@@ -1584,12 +1596,45 @@
     }
 
     function openModal(id) {
+      if (id === 'settingsModal') {
+        const badge = document.getElementById('appVersionBadge');
+        if (badge) {
+          badge.textContent = (window.AndroidBridge && window.AndroidBridge.getAppVersion)
+            ? window.AndroidBridge.getAppVersion()
+            : 'Web (Vercel Live)';
+        }
+      }
       if (id === 'logModal') {
         const out = document.getElementById('diagnosticLogOutput');
         const logs = JSON.parse(localStorage.getItem('khmervoice_logs') || '[]');
         if (out) out.textContent = logs.length ? logs.join('\n') : 'No logs yet.';
       }
       document.getElementById(id).classList.remove('hidden');
+    }
+
+    async function checkAppUpdate() {
+      const statusEl = document.getElementById('updateStatusText');
+      if (statusEl) statusEl.textContent = 'កំពុងពិនិត្យកំណែថ្មី...';
+      try {
+        const res = await fetch('https://khmervoice-ksit-suite.vercel.app/api/app-version');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const remoteCode = Number(data.versionCode || 0);
+        const localCode = (window.AndroidBridge && window.AndroidBridge.getAppVersionCode)
+          ? Number(window.AndroidBridge.getAppVersionCode())
+          : 0;
+        if (window.AndroidBridge && window.AndroidBridge.checkForUpdates) {
+          if (statusEl) statusEl.textContent = remoteCode > localCode
+            ? `មានកំណែថ្មី v${data.versionName} (code ${remoteCode}) — កំពុងបើកផ្ទាំង Update!`
+            : `អ្នកកំពុងប្រើកំណែចុងក្រោយ v${data.versionName} (code ${remoteCode})`;
+          window.AndroidBridge.checkForUpdates();
+        } else {
+          if (statusEl) statusEl.innerHTML = `កំណែចុងក្រោយ៖ <strong>v${data.versionName}</strong> — <a href="${data.apkUrl}" target="_blank" class="text-cyan-400 underline">ទាញយក APK</a>`;
+        }
+      } catch (err) {
+        appLog('ERROR', 'UPDATE', err.message);
+        if (statusEl) statusEl.textContent = `❌ មិនអាចពិនិត្យបានទេ: ${err.message}`;
+      }
     }
     function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
     function formatDuration(sec) { return [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map(v => String(v).padStart(2, '0')).join(':'); }
