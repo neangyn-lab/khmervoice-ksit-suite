@@ -59,7 +59,7 @@ insert into public.app_releases (version_code, version_name, apk_url, release_no
 values (
     1,
     '1.0.0',
-    'https://github.com/yenneangchea/khmervoice-ksit-suite/releases/latest/download/KhmerVoiceAISuite.apk',
+    'https://github.com/neangyn-lab/khmervoice-ksit-suite/releases/latest/download/KhmerVoiceAISuite.apk',
     'Initial release'
 )
 on conflict (version_code) do nothing;

@@ -1,7 +1,7 @@
 // Vercel Serverless Function: GET /api/app-version
 // Reads latest release from Supabase `app_releases`, falling back to GitHub Releases API.
 
-const GITHUB_REPO = process.env.GITHUB_REPO || 'yenneangchea/khmervoice-ksit-suite';
+const GITHUB_REPO = process.env.GITHUB_REPO || 'neangyn-lab/khmervoice-ksit-suite';
 const DEFAULT_APK_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/KhmerVoiceAISuite.apk`;
 
 export default async function handler(req, res) {
