@@ -274,6 +274,9 @@ class MainActivity : AppCompatActivity() {
 
         private var keepContinuousListening = false
         private var currentPreferOffline = true
+        private val offlineUnsupportedLangs = mutableSetOf<String>()
+        private var activeSessionId = 0
+        private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
         private fun startSpeechInternal(langTag: String, preferOffline: Boolean, allowRetryOnline: Boolean) {
             if (!SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
@@ -281,91 +284,127 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this@MainActivity, "SpeechRecognizer unavailable", Toast.LENGTH_SHORT).show()
                 return
             }
+            val effectiveOffline = preferOffline && (langTag !in offlineUnsupportedLangs)
             keepContinuousListening = true
-            currentPreferOffline = preferOffline
-            emitLog("INFO", "SPEECH", "Starting SpeechRecognizer lang=$langTag (preferOffline=$preferOffline)")
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        emitLog("INFO", "SPEECH", "Ready for speech ($langTag, offline=$preferOffline)")
-                    }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
-                    override fun onError(error: Int) {
-                        val hint = when (error) {
-                            12 -> "ERROR_LANGUAGE_NOT_SUPPORTED"
-                            13 -> "ERROR_LANGUAGE_UNAVAILABLE"
-                            11 -> "ERROR_SERVER_DISCONNECTED"
-                            9 -> "ERROR_INSUFFICIENT_PERMISSIONS"
-                            7 -> "ERROR_NO_MATCH"
-                            6 -> "ERROR_SPEECH_TIMEOUT"
-                            else -> "ERROR_CODE_$error"
-                        }
-                        emitLog("ERROR", "SPEECH", "SpeechRecognizer $hint (code=$error, lang=$langTag, offline=$preferOffline)")
-                        // Auto-fallback from offline -> online once when offline language pack is missing (code 12/13)
-                        if (allowRetryOnline && preferOffline && (error == 12 || error == 13)) {
-                            emitLog("INFO", "SPEECH", "Retrying $langTag with online SpeechRecognizer (preferOffline=false)")
-                            runOnUiThread {
-                                startSpeechInternal(langTag, preferOffline = false, allowRetryOnline = false)
-                            }
-                            return
-                        }
-                        // Continuous Telegram-style restart on harmless silence/no-match errors
-                        if (keepContinuousListening && (error == 6 || error == 7)) {
-                            runOnUiThread {
-                                startSpeechInternal(langTag, currentPreferOffline, allowRetryOnline = false)
-                            }
-                            return
-                        }
-                        val safeHint = "Speech error ($hint)"
-                        runOnUiThread {
-                            if (this@MainActivity::webView.isInitialized) {
-                                webView.evaluateJavascript("window.onNativeSpeechError && window.onNativeSpeechError('$safeHint',$error)", null)
-                            }
-                        }
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
-                        val safe = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
-                        webView.evaluateJavascript("window.onNativeSpeechPartial && window.onNativeSpeechPartial('$safe')", null)
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
-                        val safe = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
-                        webView.evaluateJavascript("window.onNativeSpeechResult && window.onNativeSpeechResult('$safe')", null)
-                        if (keepContinuousListening) {
-                            runOnUiThread {
-                                startSpeechInternal(langTag, currentPreferOffline, allowRetryOnline = false)
-                            }
-                        }
-                    }
-                })
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag.ifBlank { "km-KH" })
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
-                }
-                startListening(intent)
+            currentPreferOffline = effectiveOffline
+            val mySessionId = ++activeSessionId
+
+            emitLog("INFO", "SPEECH", "Starting SpeechRecognizer lang=$langTag (preferOffline=$effectiveOffline)")
+            try {
+                speechRecognizer?.cancel()
+            } catch (_: Exception) {}
+
+            if (speechRecognizer == null) {
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
             }
+
+            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (mySessionId != activeSessionId) return
+                    emitLog("INFO", "SPEECH", "Ready for speech ($langTag, offline=$effectiveOffline)")
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    if (mySessionId != activeSessionId) return
+                    val hint = when (error) {
+                        12 -> "ERROR_LANGUAGE_NOT_SUPPORTED"
+                        13 -> "ERROR_LANGUAGE_UNAVAILABLE"
+                        11 -> "ERROR_SERVER_DISCONNECTED"
+                        9 -> "ERROR_INSUFFICIENT_PERMISSIONS"
+                        7 -> "ERROR_NO_MATCH"
+                        6 -> "ERROR_SPEECH_TIMEOUT"
+                        else -> "ERROR_CODE_$error"
+                    }
+                    // Cache unsupported offline languages so future taps skip code=12 immediately
+                    if (effectiveOffline && (error == 12 || error == 13)) {
+                        offlineUnsupportedLangs.add(langTag)
+                        emitLog("INFO", "SPEECH", "Cached $langTag as online-only; switching to preferOffline=false")
+                        if (allowRetryOnline) {
+                            mainHandler.postDelayed({
+                                if (mySessionId == activeSessionId && keepContinuousListening) {
+                                    startSpeechInternal(langTag, preferOffline = false, allowRetryOnline = false)
+                                }
+                            }, 200)
+                            return
+                        }
+                    }
+                    // Continuous Telegram-style restart on harmless silence/no-match errors
+                    if (keepContinuousListening && (error == 6 || error == 7)) {
+                        mainHandler.postDelayed({
+                            if (mySessionId == activeSessionId && keepContinuousListening) {
+                                startSpeechInternal(langTag, currentPreferOffline, allowRetryOnline = false)
+                            }
+                        }, 250)
+                        return
+                    }
+                    emitLog("ERROR", "SPEECH", "SpeechRecognizer $hint (code=$error, lang=$langTag, offline=$effectiveOffline)")
+                    if (error == 11 && keepContinuousListening) {
+                        // Recreate recognizer cleanly once on server disconnect
+                        mainHandler.postDelayed({
+                            if (mySessionId == activeSessionId && keepContinuousListening) {
+                                try { speechRecognizer?.destroy() } catch (_: Exception) {}
+                                speechRecognizer = null
+                                startSpeechInternal(langTag, currentPreferOffline, allowRetryOnline = false)
+                            }
+                        }, 400)
+                        return
+                    }
+                    val safeHint = "Speech error ($hint)"
+                    runOnUiThread {
+                        if (this@MainActivity::webView.isInitialized) {
+                            webView.evaluateJavascript("window.onNativeSpeechError && window.onNativeSpeechError('$safeHint',$error)", null)
+                        }
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (mySessionId != activeSessionId) return
+                    val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                    val safe = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+                    webView.evaluateJavascript("window.onNativeSpeechPartial && window.onNativeSpeechPartial('$safe')", null)
+                }
+                override fun onResults(results: Bundle?) {
+                    if (mySessionId != activeSessionId) return
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                    val safe = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+                    webView.evaluateJavascript("window.onNativeSpeechResult && window.onNativeSpeechResult('$safe')", null)
+                    if (keepContinuousListening) {
+                        mainHandler.postDelayed({
+                            if (mySessionId == activeSessionId && keepContinuousListening) {
+                                startSpeechInternal(langTag, currentPreferOffline, allowRetryOnline = false)
+                            }
+                        }, 150)
+                    }
+                }
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag.ifBlank { "km-KH" })
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, effectiveOffline)
+            }
+            speechRecognizer?.startListening(intent)
         }
 
         @JavascriptInterface
         fun startNativeLiveSpeech(langTag: String) {
-            runOnUiThread { startSpeechInternal(langTag, preferOffline = true, allowRetryOnline = true) }
+            runOnUiThread {
+                val preferOff = langTag !in offlineUnsupportedLangs
+                startSpeechInternal(langTag, preferOffline = preferOff, allowRetryOnline = true)
+            }
         }
 
         @JavascriptInterface
         fun stopNativeLiveSpeech() {
             keepContinuousListening = false
+            activeSessionId++
             runOnUiThread {
-                speechRecognizer?.stopListening()
-                speechRecognizer?.destroy()
-                speechRecognizer = null
+                try { speechRecognizer?.stopListening() } catch (_: Exception) {}
+                try { speechRecognizer?.cancel() } catch (_: Exception) {}
             }
         }
 
