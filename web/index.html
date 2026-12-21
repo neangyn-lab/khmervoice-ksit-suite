@@ -1252,6 +1252,66 @@
         return;
       }
 
+      // Fix: In Mode B (PC Local Server), send the FULL file directly once!
+      // server.py streams 1GB+ straight to disk in 8MB chunks and auto-splits via ffmpeg -f segment (preserving moov atom).
+      if (state.settings.engine === 'local') {
+        try {
+          const sizeMb = file.size / 1048576;
+          status.textContent = `កំពុងផ្ញើ ${file.name} (${sizeMb.toFixed(1)} MB) ទៅ PC Local Server...`;
+          bar.className = 'bg-cyan-500 h-full transition-all duration-300';
+          bar.style.width = '30%';
+          pct.textContent = '30%';
+          const baseUrl = (state.settings.localUrl || 'http://localhost:8000').replace(/\/$/, '');
+          const form = new FormData();
+          form.append('file', file, file.name);
+          form.append('language', state.settings.lang);
+          const localModelMap = {
+            'large-v3-turbo': 'large-v3-turbo',
+            'Xenova/whisper-small': 'small',
+            'Xenova/whisper-base': 'base',
+            'Xenova/whisper-tiny': 'tiny'
+          };
+          form.append('model', localModelMap[state.settings.model] || 'large-v3-turbo');
+          form.append('segment_sec', String(state.settings.chunkSec || 120));
+          const res = await fetch(`${baseUrl}/transcribe`, { method: 'POST', body: form });
+          if (!res.ok) {
+            let detail = res.statusText;
+            try { const errJson = await res.json(); detail = errJson.detail || detail; } catch (_) {}
+            throw new Error(`HTTP ${res.status}: ${detail}`);
+          }
+          const parsed = await res.json();
+          const segs = parsed.segments || [];
+          segs.forEach(seg => {
+            addEvent({
+              type: 'SPEECH',
+              startSec: seg.start_offset_sec || 0,
+              endSec: seg.end_offset_sec || 5,
+              realStart: formatClockFromOffset(seg.start_offset_sec || 0),
+              realEnd: formatClockFromOffset(seg.end_offset_sec || 5),
+              speakerId: seg.speaker_id || 'SPEAKER_1',
+              language: seg.language || state.settings.lang,
+              text: seg.text
+            });
+          });
+          bar.style.width = '100%';
+          pct.textContent = '100%';
+          if (segs.length === 0) {
+            status.textContent = '⚠️ មិនមានអត្ថបទត្រូវបានរកឃើញទេ (សំឡេងស្ងាត់)។';
+            bar.className = 'bg-amber-500 h-full transition-all duration-300';
+          } else {
+            status.textContent = `បំប្លែងរួចរាល់ ១០០%! (${segs.length} ឃ្លា, ${parsed.chunks_processed || 1} កង់, model=${parsed.model || 'whisper'})`;
+            bar.className = 'bg-emerald-500 h-full transition-all duration-300';
+          }
+          appLog('INFO', 'UPLOAD_B', `Done ${file.name}: ${segs.length} segments (${parsed.chunks_processed || 1} chunks)`);
+        } catch (err) {
+          appLog('ERROR', 'UPLOAD_B', `${file.name} failed: ${err.message}`);
+          status.textContent = `❌ Mode B Error: ${err.message}`;
+          bar.className = 'bg-rose-500 h-full transition-all duration-300';
+        }
+        saveSessionToStorage();
+        return;
+      }
+
       let totalNewSegments = 0;
       let hadError = null;
       for (let i = startIndex; i < totalChunks; i++) {

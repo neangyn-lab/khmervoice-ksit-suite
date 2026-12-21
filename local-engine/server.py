@@ -2,6 +2,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import wave
+import numpy as np
 import requests
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -56,6 +58,17 @@ def get_model(model_name: str | None = None):
     return _models[resolved], resolved
 
 
+def _load_wav_as_float32(wav_path: str) -> tuple[np.ndarray, float]:
+    """Reads a 16kHz mono PCM16 WAV directly into float32 numpy array (bypasses PyAV metadata_errors bug)."""
+    with wave.open(wav_path, "rb") as wf:
+        sr = wf.getframerate()
+        n_frames = wf.getnframes()
+        raw = wf.readframes(n_frames)
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    duration = float(n_frames) / float(sr) if sr > 0 else 0.0
+    return audio, duration
+
+
 def _convert_to_wav_if_needed(src_path: str) -> tuple[str, bool]:
     """Converts non-WAV browser/mobile audio (.webm/.mp4/.m4a/.ogg/.mp3) to 16kHz mono WAV via ffmpeg when available."""
     ext = os.path.splitext(src_path)[1].lower()
@@ -76,6 +89,22 @@ def _convert_to_wav_if_needed(src_path: str) -> tuple[str, bool]:
             detail=f"Audio decode failed for {ext}: {proc.stderr.strip()[-300:]}"
         )
     return wav_path, True
+
+
+@app.get("/")
+def root():
+    return {
+        "ok": True,
+        "status": "running",
+        "service": "KhmerVoice Local Engine",
+        "endpoints": {
+            "health": "/health",
+            "transcribe": "POST /transcribe",
+            "telegram": "POST /send-telegram",
+        },
+        "faster_whisper_installed": WhisperModel is not None,
+        "ffmpeg_available": shutil.which("ffmpeg") is not None,
+    }
 
 
 @app.get("/health")
@@ -174,8 +203,12 @@ async def transcribe_audio(
         detected_lang = language
 
         for cpath in chunk_paths:
+            if cpath.lower().endswith(".wav"):
+                audio_input, chunk_dur = _load_wav_as_float32(cpath)
+            else:
+                audio_input, chunk_dur = cpath, 0.0
             segments, info = whisper_model.transcribe(
-                cpath,
+                audio_input,
                 language=lang_param,
                 vad_filter=True,
                 vad_parameters=dict(min_silence_duration_ms=1000)
@@ -204,7 +237,7 @@ async def transcribe_audio(
                     "language": detected_lang,
                     "text": text
                 })
-            offset_sec += float(getattr(info, "duration", 0.0) or 0.0)
+            offset_sec += chunk_dur or float(getattr(info, "duration", 0.0) or 0.0)
 
         return {
             "language": detected_lang,
