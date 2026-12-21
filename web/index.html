@@ -739,7 +739,10 @@
         }
       }, 1000);
 
-      if (state.settings.engine === 'browser') startBrowserSpeech();
+      if (window.AndroidBridge && window.AndroidBridge.startNativeLiveSpeech || (window.SpeechRecognition || window.webkitSpeechRecognition)) {
+        // Always stream real-time word-by-word preview (Telegram style) in ALL modes
+        startBrowserSpeech();
+      }
     }
 
     function startChunkRecorder() {
@@ -804,7 +807,11 @@
       if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
       if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
       if (wakeLock) { wakeLock.release(); wakeLock = null; }
+      if (window.AndroidBridge && window.AndroidBridge.stopNativeLiveSpeech) {
+        try { window.AndroidBridge.stopNativeLiveSpeech(); } catch (_) {}
+      }
       if (speechRecognition) { speechRecognition.stop(); speechRecognition = null; }
+      updateLivePartialBubble('');
 
       document.getElementById('btnStart').classList.remove('hidden');
       document.getElementById('btnPause').classList.add('hidden');
@@ -1046,6 +1053,35 @@
       });
     }
 
+    function updateLivePartialBubble(text) {
+      const feed = document.getElementById('transcriptFeed');
+      if (!feed) return;
+      let bubble = document.getElementById('livePartialBubble');
+      if (!text || !text.trim()) {
+        if (bubble) bubble.remove();
+        return;
+      }
+      if (!bubble) {
+        bubble = document.createElement('div');
+        bubble.id = 'livePartialBubble';
+        bubble.className = 'p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-400/50 transition animate-pulse';
+        feed.appendChild(bubble);
+      }
+      const spName = state.speakerNames['SPEAKER_1'] || 'បុគ្គលទី ១';
+      bubble.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/20 border border-indigo-400/40 text-indigo-300">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+            ${spName} (កំពុងនិយាយ...)
+          </span>
+          <span class="text-[11px] font-mono text-indigo-300">${new Date().toLocaleTimeString('en-GB')}</span>
+        </div>
+        <p class="text-sm text-white leading-relaxed" id="livePartialText"></p>`;
+      const p = bubble.querySelector('#livePartialText');
+      if (p) p.textContent = text;
+      feed.scrollTop = feed.scrollHeight;
+    }
+
     function startBrowserSpeech() {
       const bcp47Map = {
         mixed: 'km-KH', km: 'km-KH', en: 'en-US', zh: 'zh-CN', ja: 'ja-JP', ko: 'ko-KR',
@@ -1059,14 +1095,16 @@
       window.onNativeSpeechPartial = (txt) => {
         const sub = document.getElementById('subOriginal');
         if (sub && txt) sub.textContent = txt;
+        updateLivePartialBubble(txt);
       };
       window.onNativeSpeechResult = (txt) => {
+        updateLivePartialBubble('');
         if (!txt || !txt.trim()) return;
         addEvent({
           type: 'SPEECH',
-          startSec: Math.max(0, state.elapsedSec - 4),
+          startSec: Math.max(0, state.elapsedSec - 3),
           endSec: state.elapsedSec,
-          realStart: formatClockFromOffset(Math.max(0, state.elapsedSec - 4)),
+          realStart: formatClockFromOffset(Math.max(0, state.elapsedSec - 3)),
           realEnd: formatClockFromOffset(state.elapsedSec),
           speakerId: 'SPEAKER_1',
           language: state.settings.lang,
@@ -1078,15 +1116,30 @@
       }
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) return;
+      if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} }
       speechRecognition = new SR();
       speechRecognition.continuous = true;
-      speechRecognition.interimResults = false;
+      speechRecognition.interimResults = true;
       speechRecognition.lang = langTag;
       speechRecognition.onresult = (e) => {
-        const text = e.results[e.results.length - 1][0].transcript;
-        window.onNativeSpeechResult(text);
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0]?.transcript || '';
+          if (e.results[i].isFinal) {
+            window.onNativeSpeechResult(t);
+          } else {
+            interim += t;
+          }
+        }
+        if (interim) updateLivePartialBubble(interim);
       };
-      speechRecognition.start();
+      speechRecognition.onerror = (e) => appLog('ERROR', 'LIVE_SR', e.error || 'unknown');
+      speechRecognition.onend = () => {
+        if (state.isRecording && !state.isPaused) {
+          try { speechRecognition.start(); } catch (_) {}
+        }
+      };
+      try { speechRecognition.start(); } catch (err) { appLog('ERROR', 'LIVE_SR', err.message); }
     }
 
     async function handleAudioUpload(event) {

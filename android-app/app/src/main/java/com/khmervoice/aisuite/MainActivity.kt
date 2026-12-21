@@ -272,12 +272,17 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        private var keepContinuousListening = false
+        private var currentPreferOffline = true
+
         private fun startSpeechInternal(langTag: String, preferOffline: Boolean, allowRetryOnline: Boolean) {
             if (!SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
                 emitLog("ERROR", "SPEECH", "On-device SpeechRecognizer unavailable on this device")
                 Toast.makeText(this@MainActivity, "SpeechRecognizer unavailable", Toast.LENGTH_SHORT).show()
                 return
             }
+            keepContinuousListening = true
+            currentPreferOffline = preferOffline
             emitLog("INFO", "SPEECH", "Starting SpeechRecognizer lang=$langTag (preferOffline=$preferOffline)")
             speechRecognizer?.destroy()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity).apply {
@@ -308,6 +313,13 @@ class MainActivity : AppCompatActivity() {
                             }
                             return
                         }
+                        // Continuous Telegram-style restart on harmless silence/no-match errors
+                        if (keepContinuousListening && (error == 6 || error == 7)) {
+                            runOnUiThread {
+                                startSpeechInternal(langTag, currentPreferOffline, allowRetryOnline = false)
+                            }
+                            return
+                        }
                         val safeHint = "Speech error ($hint)"
                         runOnUiThread {
                             if (this@MainActivity::webView.isInitialized) {
@@ -325,6 +337,11 @@ class MainActivity : AppCompatActivity() {
                         val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
                         val safe = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
                         webView.evaluateJavascript("window.onNativeSpeechResult && window.onNativeSpeechResult('$safe')", null)
+                        if (keepContinuousListening) {
+                            runOnUiThread {
+                                startSpeechInternal(langTag, currentPreferOffline, allowRetryOnline = false)
+                            }
+                        }
                     }
                 })
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -344,6 +361,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun stopNativeLiveSpeech() {
+            keepContinuousListening = false
             runOnUiThread {
                 speechRecognizer?.stopListening()
                 speechRecognizer?.destroy()
