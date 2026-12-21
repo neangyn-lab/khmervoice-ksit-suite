@@ -369,6 +369,16 @@
           <div id="localServerStatus" class="text-[11px] text-slate-500 mt-1"></div>
         </div>
 
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">ម៉ូដែលសំឡេង (STT Model — KM / ZH / EN)</label>
+          <select id="settingModel" onchange="saveSettings()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs sm:text-sm">
+            <option value="Xenova/whisper-small">Whisper Small (ណែនាំ — ខ្មែរ/ចិន/អង់គ្លេស ច្បាស់)</option>
+            <option value="Xenova/whisper-base">Whisper Base (លឿន — ចិន/អង់គ្លេស/ខ្មែរ)</option>
+            <option value="Xenova/whisper-tiny">Whisper Tiny (ស្រាលបំផុត — EN/ZH)</option>
+            <option value="large-v3-turbo">Whisper Large-v3-Turbo (PC Server — ច្បាស់បំផុត)</option>
+          </select>
+        </div>
+
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs text-slate-400 mb-1">ភាសាអង្គប្រជុំ</label>
@@ -506,6 +516,7 @@
       },
       settings: {
         engine: 'gemini',
+        model: 'Xenova/whisper-small',
         apiKey: '',
         localUrl: 'http://localhost:8000',
         lang: 'mixed',
@@ -537,6 +548,7 @@
 
     function saveSettings() {
       state.settings.engine = document.getElementById('settingEngine').value;
+      state.settings.model = document.getElementById('settingModel')?.value || 'Xenova/whisper-small';
       state.settings.apiKey = document.getElementById('settingApiKey').value.trim();
       state.settings.localUrl = document.getElementById('settingLocalUrl').value.trim();
       state.settings.lang = document.getElementById('settingLang').value;
@@ -553,6 +565,9 @@
       const saved = localStorage.getItem('khmervoice_settings');
       if (saved) state.settings = { ...state.settings, ...JSON.parse(saved) };
       document.getElementById('settingEngine').value = state.settings.engine;
+      if (document.getElementById('settingModel')) {
+        document.getElementById('settingModel').value = state.settings.model || 'Xenova/whisper-small';
+      }
       document.getElementById('settingApiKey').value = state.settings.apiKey;
       document.getElementById('settingLocalUrl').value = state.settings.localUrl;
       document.getElementById('settingLang').value = state.settings.lang;
@@ -912,6 +927,13 @@
           const form = new FormData();
           form.append('file', blob, blob.name || 'chunk.webm');
           form.append('language', state.settings.lang);
+          const localModelMap = {
+            'large-v3-turbo': 'large-v3-turbo',
+            'Xenova/whisper-small': 'small',
+            'Xenova/whisper-base': 'base',
+            'Xenova/whisper-tiny': 'tiny'
+          };
+          form.append('model', localModelMap[state.settings.model] || 'large-v3-turbo');
           const baseUrl = (state.settings.localUrl || 'http://localhost:8000').replace(/\/$/, '');
           const res = await fetch(`${baseUrl}/transcribe`, { method: 'POST', body: form });
           if (!res.ok) {
@@ -1017,7 +1039,9 @@
           type: 'transcribe',
           audio: pcm,
           language: state.settings.lang,
-          modelId: 'Xenova/whisper-tiny'
+          modelId: (state.settings.model && state.settings.model.startsWith('Xenova/'))
+            ? state.settings.model
+            : 'Xenova/whisper-small'
         });
       });
     }

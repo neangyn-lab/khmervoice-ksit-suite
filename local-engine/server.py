@@ -31,20 +31,29 @@ SUPPORTED_LANGUAGES = [
     "th", "vi", "lo", "my", "id", "ms", "tl"
 ]
 
-# Lazy-load model so /health responds immediately
-_model = None
+# Supported models selectable from Web / Android UI
+ALLOWED_MODELS = {
+    "large-v3-turbo": "large-v3-turbo",
+    "medium": "medium",
+    "small": "small",
+    "base": "base",
+    "tiny": "tiny",
+}
+
+# Cache loaded models by name so switching models is seamless
+_models: dict[str, object] = {}
 
 
-def get_model():
-    global _model
+def get_model(model_name: str | None = None):
     if WhisperModel is None:
         raise HTTPException(
             status_code=500,
             detail="faster-whisper is not installed. Run: pip install -r local-engine/requirements.txt"
         )
-    if _model is None:
-        _model = WhisperModel(MODEL_NAME, device=DEVICE, compute_type=COMPUTE_TYPE)
-    return _model
+    resolved = ALLOWED_MODELS.get(model_name or MODEL_NAME, MODEL_NAME)
+    if resolved not in _models:
+        _models[resolved] = WhisperModel(resolved, device=DEVICE, compute_type=COMPUTE_TYPE)
+    return _models[resolved], resolved
 
 
 def _convert_to_wav_if_needed(src_path: str) -> tuple[str, bool]:
@@ -86,7 +95,8 @@ def health():
 @app.post("/transcribe")
 async def transcribe_audio(
     file: UploadFile = File(...),
-    language: str = Form("mixed")
+    language: str = Form("mixed"),
+    model: str = Form("")
 ):
     raw_bytes = await file.read()
     if not raw_bytes:
@@ -105,7 +115,8 @@ async def transcribe_audio(
     converted = False
     try:
         decode_path, converted = _convert_to_wav_if_needed(tmp_path)
-        segments, info = get_model().transcribe(
+        whisper_model, used_model = get_model(model.strip() or None)
+        segments, info = whisper_model.transcribe(
             decode_path,
             language=lang_param,
             vad_filter=True,
@@ -137,6 +148,7 @@ async def transcribe_audio(
 
         return {
             "language": info.language or language,
+            "model": used_model,
             "segments": results,
             "timeline": timeline
         }
