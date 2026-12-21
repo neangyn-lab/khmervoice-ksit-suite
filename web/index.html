@@ -1016,6 +1016,10 @@
         th: 'th-TH', vi: 'vi-VN', lo: 'lo-LA', my: 'my-MM', id: 'id-ID', ms: 'ms-MY', tl: 'fil-PH'
       };
       const langTag = bcp47Map[state.settings.lang] || 'km-KH';
+      window.onNativeSpeechError = (hint, code) => {
+        const sub = document.getElementById('subTranslated');
+        if (sub) sub.textContent = `⚠️ ${hint} (code=${code}) — ប្តូរទៅ Mode A/B ឬបើក Internet`;
+      };
       window.onNativeSpeechPartial = (txt) => {
         const sub = document.getElementById('subOriginal');
         if (sub && txt) sub.textContent = txt;
@@ -1080,8 +1084,17 @@
       appLog('INFO', 'UPLOAD', `Start ${file.name} (${(file.size / 1048576).toFixed(2)} MB, type=${file.type || 'unknown'}, engine=${state.settings.engine})`);
 
       // Fix: In Mode C (browser/WASM), NEVER slice compressed .m4a/.mp3 containers before decodeAudioData().
-      // Decode the full file header once into 16kHz mono PCM, then slice into 30s PCM windows.
+      // Guard huge files (> 40 MB) on mobile WebView so it fails fast with actionable guidance instead of hanging/OOM.
       if (state.settings.engine === 'browser') {
+        const sizeMb = file.size / 1048576;
+        if (sizeMb > 40) {
+          appLog('WARN', 'UPLOAD_C', `File too large for WebView decodeAudioData (${sizeMb.toFixed(2)} MB): ${file.name}`);
+          status.textContent = `⚠️ ឯកសារ ${sizeMb.toFixed(1)} MB ធំពេកសម្រាប់ Mode C (WebView)។ សូមប្តូរទៅ Mode A (Gemini) ឬ Mode B (PC Server + ffmpeg)។`;
+          bar.className = 'bg-amber-500 h-full transition-all duration-300';
+          bar.style.width = '100%';
+          pct.textContent = '!';
+          return;
+        }
         try {
           status.textContent = 'កំពុងអាន និងបំប្លែងឯកសារសំឡេងទៅ 16kHz PCM...';
           bar.className = 'bg-indigo-500 h-full transition-all duration-300';
@@ -1414,7 +1427,11 @@
         document.getElementById('subOriginal').textContent = `Listening (${src.toUpperCase()})...`;
         document.getElementById('subTranslated').textContent = `កំពុងស្តាប់ ${src.toUpperCase()} → ${tgt.toUpperCase()}...`;
         appLog('INFO', 'SUBTITLE', `Start listening ${src} -> ${tgt}`);
-        window.onNativeSpeechPartial = (txt) => {
+        window.onNativeSpeechError = (hint, code) => {
+        const sub = document.getElementById('subTranslated');
+        if (sub) sub.textContent = `⚠️ ${hint} (code=${code}) — ប្តូរទៅ Mode A/B ឬបើក Internet`;
+      };
+      window.onNativeSpeechPartial = (txt) => {
           document.getElementById('subOriginal').textContent = txt;
         };
         window.onNativeSpeechResult = (txt) => {

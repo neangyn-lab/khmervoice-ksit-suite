@@ -246,14 +246,22 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        private var downloadAllRunning = false
+
         @JavascriptInterface
         fun downloadAllLanguagePacks() {
+            if (downloadAllRunning) {
+                emitLog("INFO", "MLKIT", "Download All already in progress — ignoring duplicate tap")
+                return
+            }
+            downloadAllRunning = true
             emitLog("INFO", "MLKIT", "Starting sequential download of all offline packs")
             languagePackManager.downloadAllOfflinePacks(
                 onOverallProgress = { completed, total, lang ->
                     emitLog("INFO", "MLKIT", "Queue $completed/$total ($lang)")
                 },
                 onComplete = { ok, fallback ->
+                    downloadAllRunning = false
                     emitLog("INFO", "MLKIT", "Completed: $ok ready, $fallback fallback/online")
                     Toast.makeText(
                         this@MainActivity,
@@ -264,49 +272,74 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        private fun startSpeechInternal(langTag: String, preferOffline: Boolean, allowRetryOnline: Boolean) {
+            if (!SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
+                emitLog("ERROR", "SPEECH", "On-device SpeechRecognizer unavailable on this device")
+                Toast.makeText(this@MainActivity, "SpeechRecognizer unavailable", Toast.LENGTH_SHORT).show()
+                return
+            }
+            emitLog("INFO", "SPEECH", "Starting SpeechRecognizer lang=$langTag (preferOffline=$preferOffline)")
+            speechRecognizer?.destroy()
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        emitLog("INFO", "SPEECH", "Ready for speech ($langTag, offline=$preferOffline)")
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) {
+                        val hint = when (error) {
+                            12 -> "ERROR_LANGUAGE_NOT_SUPPORTED"
+                            13 -> "ERROR_LANGUAGE_UNAVAILABLE"
+                            11 -> "ERROR_SERVER_DISCONNECTED"
+                            9 -> "ERROR_INSUFFICIENT_PERMISSIONS"
+                            7 -> "ERROR_NO_MATCH"
+                            6 -> "ERROR_SPEECH_TIMEOUT"
+                            else -> "ERROR_CODE_$error"
+                        }
+                        emitLog("ERROR", "SPEECH", "SpeechRecognizer $hint (code=$error, lang=$langTag, offline=$preferOffline)")
+                        // Auto-fallback from offline -> online once when offline language pack is missing (code 12/13)
+                        if (allowRetryOnline && preferOffline && (error == 12 || error == 13)) {
+                            emitLog("INFO", "SPEECH", "Retrying $langTag with online SpeechRecognizer (preferOffline=false)")
+                            runOnUiThread {
+                                startSpeechInternal(langTag, preferOffline = false, allowRetryOnline = false)
+                            }
+                            return
+                        }
+                        val safeHint = "Speech error ($hint)"
+                        runOnUiThread {
+                            if (this@MainActivity::webView.isInitialized) {
+                                webView.evaluateJavascript("window.onNativeSpeechError && window.onNativeSpeechError('$safeHint',$error)", null)
+                            }
+                        }
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                        val safe = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+                        webView.evaluateJavascript("window.onNativeSpeechPartial && window.onNativeSpeechPartial('$safe')", null)
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                        val safe = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+                        webView.evaluateJavascript("window.onNativeSpeechResult && window.onNativeSpeechResult('$safe')", null)
+                    }
+                })
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag.ifBlank { "km-KH" })
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
+                }
+                startListening(intent)
+            }
+        }
+
         @JavascriptInterface
         fun startNativeLiveSpeech(langTag: String) {
-            runOnUiThread {
-                if (!SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
-                    emitLog("ERROR", "SPEECH", "On-device SpeechRecognizer unavailable on this device")
-                    Toast.makeText(this@MainActivity, "On-device SpeechRecognizer unavailable", Toast.LENGTH_SHORT).show()
-                    return@runOnUiThread
-                }
-                emitLog("INFO", "SPEECH", "Starting SpeechRecognizer lang=$langTag (preferOffline=true)")
-                speechRecognizer?.destroy()
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity).apply {
-                    setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {
-                            emitLog("INFO", "SPEECH", "Ready for speech ($langTag)")
-                        }
-                        override fun onBeginningOfSpeech() {}
-                        override fun onRmsChanged(rmsdB: Float) {}
-                        override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {}
-                        override fun onError(error: Int) {
-                            emitLog("ERROR", "SPEECH", "SpeechRecognizer error code=$error (lang=$langTag)")
-                        }
-                        override fun onEvent(eventType: Int, params: Bundle?) {}
-                        override fun onPartialResults(partialResults: Bundle?) {
-                            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
-                            val safe = text.replace("'", "\\'").replace("\n", " ")
-                            webView.evaluateJavascript("window.onNativeSpeechPartial && window.onNativeSpeechPartial('$safe')", null)
-                        }
-                        override fun onResults(results: Bundle?) {
-                            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
-                            val safe = text.replace("'", "\\'").replace("\n", " ")
-                            webView.evaluateJavascript("window.onNativeSpeechResult && window.onNativeSpeechResult('$safe')", null)
-                        }
-                    })
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag.ifBlank { "km-KH" })
-                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                    }
-                    startListening(intent)
-                }
-            }
+            runOnUiThread { startSpeechInternal(langTag, preferOffline = true, allowRetryOnline = true) }
         }
 
         @JavascriptInterface
