@@ -1173,12 +1173,15 @@
       appLog('INFO', 'UPLOAD', `Start ${file.name} (${(file.size / 1048576).toFixed(2)} MB, type=${file.type || 'unknown'}, engine=${state.settings.engine})`);
 
       // Fix: In Mode C (browser/WASM), NEVER slice compressed .m4a/.mp3 containers before decodeAudioData().
-      // Guard huge files (> 40 MB) on mobile WebView so it fails fast with actionable guidance instead of hanging/OOM.
+      // Guard very large files (> 80 MB) with 1-click Mode B (PC Server 1GB+ ffmpeg auto-splitter) & Mode A shortcuts.
       if (state.settings.engine === 'browser') {
         const sizeMb = file.size / 1048576;
-        if (sizeMb > 40) {
-          appLog('WARN', 'UPLOAD_C', `File too large for WebView decodeAudioData (${sizeMb.toFixed(2)} MB): ${file.name}`);
-          status.textContent = `⚠️ ឯកសារ ${sizeMb.toFixed(1)} MB ធំពេកសម្រាប់ Mode C (WebView)។ សូមប្តូរទៅ Mode A (Gemini) ឬ Mode B (PC Server + ffmpeg)។`;
+        if (sizeMb > 80) {
+          appLog('WARN', 'UPLOAD_C', `File too large for browser RAM (${sizeMb.toFixed(2)} MB): ${file.name}`);
+          status.innerHTML = `⚠️ ឯកសារ <strong>${sizeMb.toFixed(1)} MB</strong> ធំពេកសម្រាប់ Mode C (RAM ទូរស័ព្ទ/Browser)។ ` +
+            `សូមជ្រើសរើស៖ ` +
+            `<button type="button" onclick="quickSwitchEngine('local')" class="underline text-cyan-300 ml-1">Mode B (PC Server កាត់ 1GB+ ស្វ័យប្រវត្តិ)</button> ឬ ` +
+            `<button type="button" onclick="quickSwitchEngine('gemini')" class="underline text-indigo-300 ml-1">Mode A (Gemini)</button>`;
           bar.className = 'bg-amber-500 h-full transition-all duration-300';
           bar.style.width = '100%';
           pct.textContent = '!';
@@ -1670,6 +1673,13 @@
       const out = document.getElementById('diagnosticLogOutput');
       if (out) out.textContent = 'No logs yet.';
       document.getElementById('logErrorDot')?.classList.add('hidden');
+    }
+
+    function quickSwitchEngine(eng) {
+      state.settings.engine = eng;
+      document.getElementById('settingEngine').value = eng;
+      saveSettings();
+      openModal('settingsModal');
     }
 
     function openModal(id) {

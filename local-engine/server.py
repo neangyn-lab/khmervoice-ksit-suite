@@ -92,63 +92,124 @@ def health():
     }
 
 
+def _split_audio_with_ffmpeg(src_path: str, segment_sec: int = 120) -> tuple[list[str], str | None]:
+    """Splits huge (e.g. 1GB / 5-hour) audio into lightweight 16kHz mono WAV chunks via ffmpeg."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return [src_path], None
+    chunk_dir = tempfile.mkdtemp(prefix="khmervoice_chunks_")
+    pattern = os.path.join(chunk_dir, "chunk_%04d.wav")
+    proc = subprocess.run(
+        [
+            ffmpeg_bin, "-y", "-i", src_path,
+            "-f", "segment",
+            "-segment_time", str(segment_sec),
+            "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+            pattern,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+        raise HTTPException(
+            status_code=400,
+            detail=f"ffmpeg split failed: {proc.stderr.strip()[-300:]}"
+        )
+    chunks = sorted(
+        os.path.join(chunk_dir, f) for f in os.listdir(chunk_dir)
+        if f.startswith("chunk_") and f.endswith(".wav")
+    )
+    if not chunks:
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+        return [src_path], None
+    return chunks, chunk_dir
+
+
+NOISE_TOKENS = {"[blank_audio]", "[silence]", "[music]", "(music)", "(silence)"}
+
+
 @app.post("/transcribe")
 async def transcribe_audio(
     file: UploadFile = File(...),
     language: str = Form("mixed"),
-    model: str = Form("")
+    model: str = Form(""),
+    segment_sec: int = Form(120)
 ):
-    raw_bytes = await file.read()
-    if not raw_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
-
     lang_param = None if language == "mixed" or language not in SUPPORTED_LANGUAGES else language
     ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in {".webm", ".mp4", ".m4a", ".ogg", ".mp3", ".wav", ".flac", ".aac"}:
         ext = ".webm"
 
+    # Stream upload to disk in 8MB chunks so even 1GB+ / 5-hour files never blow up RAM
+    total_bytes = 0
     with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-        tmp.write(raw_bytes)
+        while True:
+            buf = await file.read(8 * 1024 * 1024)
+            if not buf:
+                break
+            tmp.write(buf)
+            total_bytes += len(buf)
         tmp_path = tmp.name
 
-    decode_path = tmp_path
+    if total_bytes == 0:
+        os.remove(tmp_path)
+        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+
+    chunk_dir = None
     converted = False
+    decode_path = tmp_path
     try:
-        decode_path, converted = _convert_to_wav_if_needed(tmp_path)
         whisper_model, used_model = get_model(model.strip() or None)
-        segments, info = whisper_model.transcribe(
-            decode_path,
-            language=lang_param,
-            vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=1000)
-        )
+        if total_bytes > 25 * 1024 * 1024 and shutil.which("ffmpeg"):
+            chunk_paths, chunk_dir = _split_audio_with_ffmpeg(tmp_path, max(30, min(600, segment_sec)))
+        else:
+            decode_path, converted = _convert_to_wav_if_needed(tmp_path)
+            chunk_paths = [decode_path]
 
         results = []
         timeline = []
-        for idx, seg in enumerate(segments):
-            start_s = round(seg.start)
-            end_s = max(start_s + 1, round(seg.end))
-            speaker_id = f"SPEAKER_{(idx % 2) + 1}"
-            text = seg.text.strip()
-            results.append({
-                "start_offset_sec": start_s,
-                "end_offset_sec": end_s,
-                "speaker_id": speaker_id,
-                "language": info.language or language,
-                "text": text
-            })
-            timeline.append({
-                "type": "SPEECH",
-                "startSec": start_s,
-                "endSec": end_s,
-                "speakerId": speaker_id,
-                "language": info.language or language,
-                "text": text
-            })
+        offset_sec = 0.0
+        detected_lang = language
+
+        for cpath in chunk_paths:
+            segments, info = whisper_model.transcribe(
+                cpath,
+                language=lang_param,
+                vad_filter=True,
+                vad_parameters=dict(min_silence_duration_ms=1000)
+            )
+            if info.language:
+                detected_lang = info.language
+            for idx, seg in enumerate(segments):
+                text = seg.text.strip()
+                if not text or text.lower() in NOISE_TOKENS:
+                    continue
+                start_s = round(offset_sec + seg.start)
+                end_s = max(start_s + 1, round(offset_sec + seg.end))
+                speaker_id = f"SPEAKER_{(idx % 2) + 1}"
+                results.append({
+                    "start_offset_sec": start_s,
+                    "end_offset_sec": end_s,
+                    "speaker_id": speaker_id,
+                    "language": detected_lang,
+                    "text": text
+                })
+                timeline.append({
+                    "type": "SPEECH",
+                    "startSec": start_s,
+                    "endSec": end_s,
+                    "speakerId": speaker_id,
+                    "language": detected_lang,
+                    "text": text
+                })
+            offset_sec += float(getattr(info, "duration", 0.0) or 0.0)
 
         return {
-            "language": info.language or language,
+            "language": detected_lang,
             "model": used_model,
+            "chunks_processed": len(chunk_paths),
+            "size_mb": round(total_bytes / (1024 * 1024), 2),
             "segments": results,
             "timeline": timeline
         }
@@ -157,6 +218,8 @@ async def transcribe_audio(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}")
     finally:
+        if chunk_dir and os.path.isdir(chunk_dir):
+            shutil.rmtree(chunk_dir, ignore_errors=True)
         if converted and os.path.exists(decode_path):
             os.remove(decode_path)
         if os.path.exists(tmp_path):

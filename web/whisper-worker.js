@@ -40,6 +40,7 @@ self.onmessage = async (event) => {
         return_timestamps: true
       });
 
+      const NOISE_TOKENS = new Set(['[blank_audio]', '[silence]', '[music]', '(music)', '(silence)']);
       const rawChunks = Array.isArray(result?.chunks) ? result.chunks : [];
       let segments = rawChunks
         .map((c, idx) => ({
@@ -49,9 +50,9 @@ self.onmessage = async (event) => {
           language: language || 'mixed',
           text: (c.text || '').trim()
         }))
-        .filter((s) => s.text.length > 0);
+        .filter((s) => s.text.length > 0 && !NOISE_TOKENS.has(s.text.toLowerCase()));
 
-      if (!segments.length && result?.text && result.text.trim()) {
+      if (!segments.length && result?.text && result.text.trim() && !NOISE_TOKENS.has(result.text.trim().toLowerCase())) {
         segments = [{
           start_offset_sec: 0,
           end_offset_sec: 5,
